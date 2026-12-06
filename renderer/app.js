@@ -1,0 +1,1393 @@
+// Pulse app screen.
+// Two places music can come from:
+//   "inside"  – YouTube Music / SoundCloud running inside Pulse (reported by the main process)
+//   "outside" – any other app Windows knows about: Spotify, Apple Music, browser tabs… (reported by the helper)
+// Whichever is playing is shown; play/pause/skip go to it.
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+const body = document.body;
+
+let lstyle = localStorage.getItem('pulse.lstyle') || 'poster';
+let previewTimer = null;
+const LYRIC_LEAD = 0.12;   // a line appears just before it is sung; its words wait for the singer
+const HISTORY_MAX = 14;
+const SOURCES = {
+  ytmusic: { name: 'YouTube Music', inside: true },
+  soundcloud: { name: 'SoundCloud', inside: true },
+  spotify: { name: 'Spotify', inside: false },
+};
+
+const blank = () => ({ track: null, lyrics: null, lyricsStatus: 'idle', pos: 0, dur: 0, playing: false, at: performance.now() });
+const outside = blank();
+const inside = { ...blank(), service: null };
+let origin = 'outside';               // which one the screen is showing
+
+let ws = null;
+let shownTrack = null;
+let lyricLines = null;
+let lyricIndex = -2;
+let incoming = 0, mids = 0, kick = 0, shown = 0;
+let history = loadHistory();
+let source = localStorage.getItem('pulse.source') || 'ytmusic';
+let lyricsOn = localStorage.getItem('pulse.lyrics') !== 'off';
+let pageOpen = false;                // service page visible?
+let overlay = null;                  // 'search' | 'src' | 'settings' | null
+let videoBg = localStorage.getItem('pulse.videobg') !== 'off';   // music video behind the screen
+let bgShown = null;                  // service whose video is behind the screen now
+let volume = 1, volDragging = false, volBeforeMute = 0.7;
+let accent = [255, 61, 139];
+
+// ------------------------------------------------------------ helper link
+function connect() {
+  ws = new WebSocket(`ws://127.0.0.1:${window.pulse.port}`);
+  ws.onmessage = (e) => handle(JSON.parse(e.data));
+  ws.onclose = () => setTimeout(connect, 1000);
+  ws.onerror = () => ws.close();
+}
+function command(cmd, extra = {}) {
+  if (ws && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ cmd, ...extra })); return true; }
+  return false;
+}
+
+function handle(msg) {
+  switch (msg.type) {
+    case 'track':
+      outside.track = msg.track;
+      outside.lyrics = null; outside.lyricsStatus = msg.track ? 'loading' : 'idle';
+      if (origin === 'outside') refresh();
+      break;
+    case 'lyrics':
+      outside.lyrics = msg.lines; outside.lyricsStatus = msg.status || 'none';
+      if (origin === 'outside') showLyrics(outside);
+      break;
+    case 'position':
+      outside.pos = msg.position; outside.dur = msg.duration || outside.dur;
+      outside.playing = msg.playing; outside.at = performance.now();
+      chooseOrigin();
+      break;
+    case 'lyrics_for':
+      if (inside.track && msg.title === inside.track.title && msg.artist === inside.track.artist) {
+        inside.lyrics = msg.lines; inside.lyricsStatus = msg.status || 'none';
+        inside.songLen = msg.song_duration || 0;
+        if (origin === 'inside') showLyrics(inside);
+      }
+      break;
+    case 'beat':
+      incoming = msg.level; mids = msg.mids || 0;
+      if (msg.ts && compKey) compSync.hear(msg.ts, msg.e);
+      if (msg.beat) kick = 1;
+      if (msg.v && (msg.vf || 0) > 0.55) vocalAt = performance.now();
+      break;
+    case 'search': onSearchResults(msg); break;
+    case 'artist': showArtistPage(msg); break;
+    case 'album': showAlbumPage(msg); break;
+    case 'search_error': setSearchMsg(msg.message, true); break;
+    case 'opened': toast('Opened in Spotify. Press play on the top result.'); break;
+    case 'options': $('opt-videos').checked = !!msg.follow_videos; break;
+    case 'volume':
+      if (msg.ok && origin === 'outside' && !volDragging) showVolume(msg.level);
+      break;
+  }
+}
+
+// What YouTube Music / SoundCloud inside Pulse are playing (every 0.5s).
+window.pulse.svc.onState((s) => {
+  if (!s) { inside.playing = false; chooseOrigin(); return; }
+  // Ads: show them as "Ad" and keep them out of Continue Playing.
+  const t = s.ad
+    ? { title: 'Ad', artist: `${s.name} · your song starts after this`, album: '', art: null, app: s.name, ad: true }
+    : { title: tidyTitle(s.title, s.artist), artist: tidyArtist(s.artist), album: s.album || '', art: sharperArt(s.art), app: s.name };
+  const changed = !sameSong(t, inside.track);
+  inside.service = s.service;
+  inside.pos = s.pos; inside.dur = s.dur; inside.playing = s.playing; inside.at = performance.now();
+  inside.hasVideo = !!s.hasVideo;
+  if (s.palette && origin === 'inside') takePalette(s.palette);
+  else if (origin === 'inside' && !s.hasVideo) setLyricColors(...coverPair);
+  inside.liked = !!s.liked; inside.videoId = s.videoId || ''; inside.repeat = s.repeat || 'off'; inside.shuffle = !!s.shuffle;
+  if (origin === 'inside') showToggles();
+  if (origin === 'inside' && !volDragging && typeof s.volume === 'number') showVolume(s.volume);
+  if (changed) {
+    inside.track = t;
+    inside.lyrics = null; inside.lyricsStatus = t.ad ? 'idle' : 'loading';
+    inside.wantLyrics = !t.ad; inside.changedAt = performance.now(); inside.songLen = 0;
+    if (origin === 'inside') refresh();
+  } else if (t.art && inside.track && !inside.track.art) {
+    inside.track.art = t.art;
+    if (origin === 'inside') refresh();
+  }
+  // Ask for lyrics once the length is known (it's 0 for a moment when a song
+  // starts), so lyrics timed to this exact version (song or video) are found.
+  if (inside.wantLyrics && (s.dur > 0 || performance.now() - inside.changedAt > 4000)) {
+    inside.wantLyrics = false;
+    command('lyrics_for', { title: inside.track.title, artist: inside.track.artist, album: inside.track.album, duration: s.dur || 0 });
+  }
+  chooseOrigin();
+});
+
+// Music videos come with "(Official Video)", "ArtistVEVO", "Artist - Topic"… keep just the song.
+function tidyArtist(a) { return (a || '').replace(/\s*-\s*Topic$/i, '').replace(/VEVO$/i, '').trim(); }
+function tidyTitle(t, artist) {
+  let s = (t || '').replace(/\s*[([][^)\]]*\b(official|video|audio|lyrics?|visuali[sz]er|hd|4k|mv)\b[^)\]]*[)\]]/gi, '').trim();
+  const a = tidyArtist(artist);
+  if (a && s.toLowerCase().startsWith(a.toLowerCase() + ' - ')) s = s.slice(a.length + 3);
+  return s || t;
+}
+
+// SoundCloud reports tiny 80px covers; ask for the 500px version.
+// Ask every image host for its biggest cover instead of the thumbnail.
+function hiRes(url) {
+  if (!url || url.startsWith('data:')) return url || null;
+  let u = url.startsWith('//') ? `https:${url}` : url;
+  u = u.replace(/-t\d+x\d+(\.\w+)$/, '-t500x500$1');                                   // SoundCloud
+  if (/googleusercontent|ggpht/.test(u)) u = u.replace(/=(w\d+-h\d+|s\d+)[^/]*$/, '=w544-h544-l90-rj');   // YouTube Music
+  u = u.replace(/(i\.ytimg\.com\/vi\/[\w-]+\/)(default|mqdefault|sddefault)\.jpg/, '$1hqdefault.jpg');
+  u = u.replace(/\/(\d{2,3})x(\d{2,3})(bb|cc)?\.(jpg|png|webp)$/, '/600x600bb.$4');             // Apple
+  return u;
+}
+function sharperArt(url) { return hiRes(url); }
+
+function chooseOrigin() {
+  let next = inside.playing ? 'inside' : outside.playing ? 'outside' : origin;
+  if (next === 'inside' && !inside.track) next = 'outside';
+  if (next !== origin) {
+    origin = next; refresh();
+    if (origin === 'outside') command('get_volume');
+  }
+  updateBackground();
+  body.classList.toggle('outside', origin === 'outside');
+  showToggles();
+}
+
+// Music video behind the screen (YouTube Music only; songs without a video keep the blurred cover).
+let companionState = null;          // the muted video playing along with another app
+function updateBackground() {
+  const insideVid = videoBg && origin === 'inside' && inside.service && inside.hasVideo;
+  const compVid = videoBg && origin === 'outside' && companionState && companionState.hasVideo;
+  const want = pageOpen ? null : insideVid ? inside.service : compVid ? 'ytmusic' : null;
+  if (want !== bgShown) { bgShown = want; window.pulse.svc.background(want); }
+  body.classList.toggle('video', !!want);
+}
+const current = () => (origin === 'inside' ? inside : outside);
+
+// ----------------------------------------------------------------- track
+const sameSong = (a, b) => !!(a && b && a.title === b.title && a.artist === b.artist);
+
+function appName(app) {
+  const a = (app || '').toLowerCase();
+  if (a.includes('spotify')) return 'Spotify';
+  if (a.includes('applemusic') || a.includes('apple')) return 'Apple Music';
+  if (a.includes('amazon')) return 'Amazon Music';
+  if (a.includes('msedge')) return 'Edge';
+  if (a.includes('chrome')) return 'Chrome';
+  if (a.includes('brave')) return 'Brave';
+  if (a.includes('firefox')) return 'Firefox';
+  if (a.includes('zune') || a.includes('media')) return 'Media Player';
+  return app ? app.replace(/\.exe$/i, '') : '';
+}
+
+function refresh() {
+  const src = current();
+  setTrack(src.track);
+  showLyrics(src);
+}
+
+function setTrack(t) {
+  const changed = !sameSong(t, shownTrack);
+  shownTrack = t;
+
+  if (!t) {
+    $('hero-title').textContent = ''; $('hero-artist').textContent = '';
+    $('bar-title').textContent = 'Nothing playing';
+    $('bar-artist').textContent = 'Search a song or play one in any app';
+    $('bar-art').src = ''; $('bg-art').classList.remove('on'); $('bg').classList.remove('on');
+    $('source-chip').classList.add('hidden');
+    renderHistory(); renderCards();
+    return;
+  }
+
+  $('bar-title').textContent = t.title;
+  $('hero-title').textContent = t.title; $('hero-artist').textContent = t.artist || '';
+  $('bar-artist').textContent = [t.artist, t.album].filter(Boolean).join(' · ');
+  $('bar-art').src = t.art || '';
+  if (t.art) {
+    $('bg-art').src = t.art; $('bg-art').classList.add('on'); pickColor(t.art);
+    $('bg').style.setProperty('--art', `url("${t.art}")`); $('bg').classList.add('on');
+  }
+  const where = origin === 'inside' ? t.app : appName(t.app);
+  $('source-name').textContent = where ? `Listening on ${where}` : '';
+  $('source-chip').classList.toggle('hidden', !where);
+
+  if (changed) { body.classList.remove('switching'); void body.offsetWidth; body.classList.add('switching'); clearTimeout(setTrack.sw); setTrack.sw = setTimeout(() => body.classList.remove('switching'), 700); }
+  if (changed && !t.ad) addToHistory(t);
+  else if (t.art && history[0] && sameSong(history[0], t) && !history[0].art) { history[0].art = t.art; saveHistory(); }
+  renderHistory();
+  renderCards();
+}
+
+// Average the brighter, more colourful pixels of the cover -> accent colour.
+function pickColor(src) {
+  const img = new Image();
+  if (/^https?:/i.test(src)) img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const c = $('sampler');
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      // group the colourful pixels by hue; the two biggest groups are the cover's colours
+      const bins = Array.from({ length: 12 }, () => ({ r: 0, g: 0, b: 0, w: 0, h: 0 }));
+      let r = 0, g = 0, b = 0, w = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const R = d[i], G = d[i + 1], B = d[i + 2];
+        const max = Math.max(R, G, B), min = Math.min(R, G, B);
+        const sat = max ? (max - min) / max : 0, v = max / 255;
+        const weight = sat * sat * v + 0.01;
+        r += R * weight; g += G * weight; b += B * weight; w += weight;
+        if (sat < 0.25 || v < 0.2) continue;
+        const dd = max - min;
+        let h = max === R ? ((G - B) / dd) % 6 : max === G ? (B - R) / dd + 2 : (R - G) / dd + 4;
+        h = (h * 60 + 360) % 360;
+        const k = bins[Math.floor(h / 30) % 12], kw = sat * v;
+        k.r += R * kw; k.g += G * kw; k.b += B * kw; k.w += kw; k.h = Math.floor(h / 30) % 12;
+      }
+      const ranked = bins.map((k, i) => ({ ...k, i })).filter((k) => k.w > 0).sort((x, y) => y.w - x.w);
+      const col = (k) => [k.r / k.w, k.g / k.w, k.b / k.w];
+      const top = ranked[0];
+      const second = top && ranked.find((k) => k !== top && k.w > top.w * 0.2 && Math.min(Math.abs(k.i - top.i), 12 - Math.abs(k.i - top.i)) >= 2);
+      coverPair = lyricPair(top && top.w > 0.6 ? col(top) : null, second ? col(second) : null);
+      setAccent(vivid(top && top.w > 0.6 ? col(top) : [r / w, g / w, b / w], src));
+    } catch { /* image not readable; keep current colour */ }
+  };
+  img.src = src;
+}
+
+// Turn the cover's average colour into a clean, bright accent (never muddy/grey).
+const FALLBACKS = [[255, 138, 61], [94, 214, 255], [255, 84, 170], [160, 130, 255], [80, 230, 160]];
+function vivid([r, g, b], seed = '') {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  const sat = mx ? d / mx : 0;
+  if (sat < 0.18) {   // grey / black / white cover: pick a fixed nice colour for this song
+    let k = 0; for (const ch of seed) k = (k * 31 + ch.charCodeAt(0)) >>> 0;
+    return FALLBACKS[k % FALLBACKS.length];
+  }
+  return hsl(h, 0.85, 0.62);
+}
+function hsl(h, s, l) {
+  const f = (n) => { const k = (n + h / 30) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)].map((v) => Math.round(v * 255));
+}
+function setAccent(rgb) {
+  coverAccent = rgb;                       // frame() glides the shown colour to it
+  if (!body.classList.contains('video')) setLyricColors(...coverPair);
+}
+
+// ------------------------------------------------ live colour from the video
+// While a music video plays, every colour in Pulse (glow, clock, lyrics, screen
+// edges) follows what is on screen right now: a red room turns it red, a sunset
+// orange. The video is sampled ~3x a second and the colour glides, never jumps.
+let coverAccent = accent.slice();
+let livePal = null, livePalAt = 0, liveT = performance.now();
+const glide = { a: [255, 255, 255], b: [225, 225, 230], c: accent.slice(), sides: [0, 1, 2, 3].map(() => accent.slice()) };
+function takePalette(p) { livePal = p; livePalAt = performance.now(); }
+function sceneColor(a) {
+  if (!a) return null;
+  const [h, s0, l0] = toHsl(a);
+  if (s0 < 0.12) return null;
+  return hsl(h, Math.min(0.95, Math.max(0.62, s0 * 1.15)), Math.min(0.64, Math.max(0.55, l0 + 0.1)));
+}
+const mix = (from, to, k) => { for (let i = 0; i < 3; i++) from[i] += (to[i] - from[i]) * k; };
+let lastC = '';
+function liveColour() {
+  const now = performance.now();
+  const dt = Math.min(0.1, (now - liveT) / 1000); liveT = now;
+  const vid = body.classList.contains('video') && livePal && now - livePalAt < 3000 ? livePal : null;
+  // scene changes (cuts) glide in ~0.4s; song changes a little slower
+  const k = 1 - Math.exp(-dt / (vid ? 0.35 : 0.6));
+  const main = vid ? sceneColor(vid.a) || (vid.lum > 0.35 ? [235, 238, 245] : glide.c.slice()) : coverAccent;
+  mix(glide.c, main, k);
+  if (vid) {
+    mix(glide.a, vid.a || [235, 235, 240], k);
+    mix(glide.b, vid.b || vid.a || [225, 225, 230], k);
+    setLyricColors(...lyricPair(glide.a.map(Math.round), glide.b.map(Math.round)));
+  }
+  for (let i = 0; i < 4; i++) {
+    const sd = vid && vid.sides && sceneColor(vid.sides[i]);
+    mix(glide.sides[i], sd || main, k * 0.9);
+  }
+  accent = glide.c.map(Math.round);
+  const key = accent.join(', ');
+  if (key !== lastC) { lastC = key; root.style.setProperty('--c', key); }
+}
+
+// ------------------------------------------------------ continue playing
+function loadHistory() {
+  try { return JSON.parse(localStorage.getItem('pulse.history') || '[]'); } catch { return []; }
+}
+function saveHistory() {
+  try { localStorage.setItem('pulse.history', JSON.stringify(history)); }
+  catch { history = history.slice(0, 5); try { localStorage.setItem('pulse.history', JSON.stringify(history)); } catch {} }
+}
+function addToHistory(t) {
+  history = history.filter((h) => !sameSong(h, t));
+  history.unshift({ title: t.title, artist: t.artist, art: t.art || null });
+  history = history.slice(0, HISTORY_MAX);
+  saveHistory();
+}
+function picture(src, cls = 'ph') {
+  if (!src) return Object.assign(document.createElement('div'), { className: cls });
+  const img = Object.assign(document.createElement('img'), { src: hiRes(src), decoding: 'async', draggable: false });
+  img.addEventListener('error', () => { if (img.src !== src) img.src = src; }, { once: true });   // big one missing: use the original
+  return img;
+}
+// Continue Playing: a tilted stack of cards. Rows are reused and slide to their
+// new places (no flashing rebuild) when the order changes or you pick a song.
+function renderHistory() {
+  const list = $('history-list');
+  const old = new Map([...list.children].map((li) => [li.dataset.key, li]));
+  const before = new Map([...old].map(([k, li]) => [k, li.getBoundingClientRect().top]));
+  const rows = history.map((h, i) => {
+    const key = `${h.title}\u0000${h.artist}`;
+    let li = old.get(key);
+    if (li && li.dataset.art !== (h.art || '')) { li.remove(); li = null; }
+    if (!li) {
+      li = document.createElement('li');
+      li.dataset.key = key; li.dataset.art = h.art || '';
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const t = document.createElement('div'); t.className = 't'; t.textContent = h.title;
+      const a = document.createElement('div'); a.className = 'a'; a.textContent = h.artist || '';
+      meta.append(t, a);
+      const eq = document.createElement('div'); eq.className = 'eq'; eq.innerHTML = '<i></i><i></i><i></i>';
+      const cover = document.createElement('div'); cover.className = 'cv';
+      cover.appendChild(picture(h.art));
+      li.append(cover, meta, eq);
+      li.addEventListener('click', () => {
+        if (li.classList.contains('current')) return;
+        li.classList.add('picked');
+        setTimeout(() => li.classList.remove('picked'), 500);
+        playSong(h);
+      });
+    }
+    old.delete(key);
+    const cur = sameSong(h, shownTrack);
+    li.classList.toggle('current', cur);
+    li.style.setProperty('--i', i);
+    li.title = cur ? 'Playing now' : `Play on ${SOURCES[source].name}`;
+    return li;
+  });
+  for (const li of old.values()) li.remove();
+  rows.forEach((li, i) => { if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); });
+  // slide every row from where it was to where it is now
+  rows.forEach((li) => {
+    const was = before.get(li.dataset.key);
+    const now = li.getBoundingClientRect().top;
+    if (was == null) li.animate([{ opacity: 0, translate: '-24px 0' }, { opacity: 1, translate: '0 0' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    else if (Math.abs(was - now) > 1) li.animate([{ translate: `0 ${was - now}px` }, { translate: '0 0' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  });
+  $('history-empty').classList.toggle('hidden', history.length > 0);
+  $('h-sub').textContent = shownTrack ? `Now: ${shownTrack.title}` : 'Recently played';
+  // the playing song's cover sits next to the heading (the clock icon otherwise)
+  const hc = $('h-cover'), art = shownTrack && !shownTrack.ad && shownTrack.art ? hiRes(shownTrack.art) : '';
+  if (hc.dataset.src !== art) { hc.dataset.src = art; if (art) hc.src = art; }
+  hc.hidden = !art; $('history').classList.toggle('has-cover', !!art);
+}
+
+// -------------------------------------------------------------- coverflow
+// Current song in the middle, earlier songs fanned out left and right.
+const SLOTS = ['p0', 'pl1', 'pr1', 'pl2', 'pr2', 'pl3', 'pr3'];
+function renderCards() {
+  const wrap = $('cards');
+  const items = shownTrack ? history.slice(0, SLOTS.length) : [];
+  const keep = new Map([...wrap.children].map((el) => [el.dataset.key, el]));
+  items.forEach((h, i) => {
+    const key = `${h.title}\u0000${h.artist}`;
+    let el = keep.get(key);
+    if (!el) {
+      el = document.createElement('div');
+      el.dataset.key = key;
+      el.innerHTML = '<div class="art"></div><div class="ct"></div><div class="ca"></div>';
+      el.addEventListener('click', () => { if (!el.classList.contains('p0')) playSong(h); });
+      wrap.appendChild(el);
+    }
+    keep.delete(key);
+    el.className = `card ${SLOTS[i]}`;
+    const art = el.querySelector('.art');
+    art.style.backgroundImage = h.art ? `url("${h.art}")` : '';
+    art.textContent = h.art ? '' : '♪';
+    el.querySelector('.ct').textContent = h.title;
+    el.querySelector('.ca').textContent = h.artist || '';
+  });
+  keep.forEach((el) => { el.className = 'card gone'; setTimeout(() => el.remove(), 800); });
+  if (!items.length && !wrap.querySelector('.p0')) {
+    const el = document.createElement('div');
+    el.className = 'card p0'; el.dataset.key = 'idle';
+    el.innerHTML = '<div class="art">♪</div><div class="ct">Nothing playing</div><div class="ca">Search to start a song</div>';
+    wrap.appendChild(el);
+  }
+  const dots = $('dots');
+  dots.innerHTML = '';
+  const n = Math.min(history.length, 7);
+  for (let i = 0; i < n; i++) dots.appendChild(Object.assign(document.createElement('i'), { className: i === 0 && shownTrack ? 'on' : '' }));
+}
+
+// ---------------------------------------------------------------- lyrics
+function showLyrics(src) {
+  lyricLines = src.track ? src.lyrics : null;
+  lyricIndex = -2;
+  const status = src.track ? src.lyricsStatus : 'idle';
+  const has = !!(lyricLines && lyricLines.length);
+  body.classList.toggle('show-lyrics', lyricsOn && has);
+  setLyricRows('', '', '');
+  const msg = !lyricsOn ? '' : { loading: 'Looking for lyrics…', none: 'No synced lyrics for this one' }[status] || '';
+  $('lyrics-status').textContent = has ? '' : msg;
+}
+
+// ---------------------------------------------------- word timing
+// Synced lyrics only say when each LINE starts. Inside a line, words are
+// spread by syllables (not letters), then each word waits for the singer:
+// the helper reports vocal onsets (a sudden rise in the voice range) and a
+// word lands on the onset nearest its estimate. When the singer runs early or
+// late, the rest of the line follows that pace.
+let karaoke = [];   // [{el, from, to, lit, at}] word timing inside the current line (fractions)
+let vocalAt = 0, vocalUsed = 0;
+let lineState = { idx: -9, drift: 0 };
+const VOWELS = /[aeiouyáéíóúüàèìòùâêîôûäëïöåæœ]+/gi;
+const syllables = (w) => Math.max(1, (w.match(VOWELS) || []).length);
+function wordPlan(words) {
+  const ws = words.map((w) => syllables(w) + 0.35 + (/[,;:.!?…]$/.test(w) ? 0.7 : 0));
+  const total = ws.reduce((a, b) => a + b, 0) || 1;
+  let acc = 0;
+  return ws.map((x) => { const from = acc / total; acc += x; return [from, acc / total]; });
+}
+function lineSpan(i) {
+  const line = lyricLines[i], nl = lyricLines[i + 1];
+  const gap = (nl ? nl.t : line.t + 5) - line.t;
+  const syl = (line.text || '').split(/\s+/).filter(Boolean).reduce((n, w) => n + syllables(w), 0);
+  const natural = syl * 0.28 + 0.5;               // how long it takes to sing at a normal pace
+  if (gap <= 4.5) return Math.max(0.35, gap * 0.9);
+  return Math.max(Math.min(gap * 0.9, natural), Math.min(gap * 0.5, 4));
+}
+
+function setLyricRows(prev, cur, next) {
+  if (lyricLayout() === 'rows') return posterRows(cur);
+  const box = $('lyrics-big');
+  box.querySelector('.prev').textContent = prev;
+  box.querySelector('.next').textContent = next;
+  const c = box.querySelector('.cur');
+  c.innerHTML = '';
+  karaoke = []; singAlong.last = null;
+  const words = cur.split(/\s+/).filter(Boolean);
+  const plan = wordPlan(words);
+  words.forEach((w, i) => {
+    if (i) c.appendChild(document.createTextNode(' '));
+    const s = document.createElement('span');
+    if (lstyle === 'type') {                       // typed letter by letter
+      [...w].forEach((ch, j) => { const l = document.createElement('i'); l.className = 'ch'; l.textContent = ch; l.style.setProperty('--d', j); s.appendChild(l); });
+    } else s.textContent = w;
+    s.style.animationDelay = `${Math.min(i, 24) * 45}ms`;
+    c.appendChild(s);
+    karaoke.push({ el: s, from: plan[i][0], to: plan[i][1], lit: false });
+  });
+  box.classList.remove('step'); void box.offsetWidth; box.classList.add('step');
+}
+
+function lightWord(k, p) {
+  k.lit = true; k.at = p;
+  k.el.classList.add('hit');
+  if (singAlong.last) singAlong.last.classList.remove('now');
+  k.el.classList.add('now'); singAlong.last = k.el;
+}
+function singAlong(p) {
+  if (!karaoke.length || !lyricLines || lyricIndex < 0) return;
+  if (lineState.idx !== lyricIndex) lineState = { idx: lyricIndex, drift: 0, last: null };
+  const start = lyricLines[lyricIndex].t, span = lineSpan(lyricIndex);
+  const now = performance.now();
+  let onset = now - vocalAt < 90 && vocalAt !== vocalUsed;   // a syllable was just sung
+  // drums, ad-libs and backing vocals make onsets too, so an onset may only pull a
+  // word in a little early, and the line can only lean late (a singer behind the beat)
+  const nudge = (d) => { lineState.drift = Math.max(-0.08, Math.min(0.35, lineState.drift + d * 0.5)); };
+  let waiting = true;
+  for (const k of karaoke) {
+    const est = start + k.from * span + lineState.drift;
+    const len = Math.max(0.12, (k.to - k.from) * span);
+    if (!k.lit && waiting) {
+      waiting = false;                                // words light in order, one at a time
+      if (onset && p >= est - 0.08) {                 // the singer starts this word (maybe a bit early)
+        vocalUsed = vocalAt; onset = false;
+        nudge(p - est);
+        lightWord(k, p); lineState.last = null;
+        waiting = true;
+      } else if (p >= est) {                          // its time, no onset heard yet: never fall behind
+        lightWord(k, p); lineState.last = { k, est };
+        waiting = true;
+      }
+    }
+    const v = k.lit ? Math.min(1, (p - k.at) / len) : 0;
+    k.el.style.setProperty('--k', v.toFixed(3));
+  }
+  // an onset just after a word we lit on time: the singer is running late, so
+  // the rest of the line waits a little longer
+  const last = lineState.last;
+  if (onset && last && p - last.est < 0.26) { vocalUsed = vocalAt; nudge(p - last.est); lineState.last = null; }
+}
+
+// ---------------------------------------------------- lyric styles
+// "rows" styles turn each line into a little poster of stacked words;
+// "line" styles show the line with the ones before and after it.
+const LYRIC_STYLES = {
+  poster:  { name: 'Poster',     layout: 'rows', max: 11, looks: ['look-serif', 'look-outline', 'look-white', 'look-display', 'look-ital'], anims: ['a-rise', 'a-slide', 'a-pop', 'a-blur', 'a-drop'] },
+  marker:  { name: 'Marker',     layout: 'rows', max: 14, rot: 12, looks: ['look-ink', 'look-ink2', 'look-ink-out', 'look-ink'], anims: ['a-write'] },
+  block:   { name: 'Block',      layout: 'rows', max: 0, looks: ['look-impact', 'look-impact-w', 'look-impact-out'], anims: ['a-slam'], align: 'center' },
+  neon:    { name: 'Neon Sign',  layout: 'rows', max: 12, rot: 4, looks: ['look-neon', 'look-neon2', 'look-neon'], anims: ['a-flick'] },
+  vhs:     { name: 'VHS',        layout: 'rows', max: 13, looks: ['look-vhs', 'look-vhs2'], anims: ['a-vhs'] },
+  glitch:  { name: 'Glitch',     layout: 'rows', max: 12, looks: ['look-glitch', 'look-glitch2', 'look-glitch'], anims: ['a-glitch'] },
+  rubber:  { name: 'Rubber',     layout: 'rows', max: 14, rot: 8, looks: ['look-round', 'look-round2', 'look-round3'], anims: ['a-bounce'] },
+  burst:   { name: 'Burst',      layout: 'rows', max: 12, looks: ['look-burst', 'look-burst2'], anims: ['a-burst'], align: 'center' },
+  stretch: { name: 'Stretch',    layout: 'rows', max: 13, looks: ['look-tall', 'look-tall2'], anims: ['a-stretch'], align: 'center' },
+  depth:   { name: 'Fly-in',     layout: 'rows', max: 11, looks: ['look-display', 'look-white', 'look-serif'], anims: ['a-depth'] },
+  echo:    { name: 'Echo Wall',  layout: 'rows', max: 12, looks: ['look-display', 'look-white', 'look-outline'], anims: ['a-blur', 'a-rise'], wall: true },
+  sweep:   { name: 'Sweep',      layout: 'line' },
+  cinema:  { name: 'Subtitles',  layout: 'line' },
+  type:    { name: 'Typewriter', layout: 'line' },
+  line:    { name: 'Clean',      layout: 'line' },
+};
+const OLD_STYLE = { scrawl: 'marker', stack: 'block', karaoke: 'sweep' };
+const lyricLayout = () => (LYRIC_STYLES[lstyle] || LYRIC_STYLES.poster).layout;
+
+function buildRows(c, text, styleId, rnd) {
+  const st = LYRIC_STYLES[styleId];
+  const words = text.split(/\s+/).filter(Boolean);
+  const rows = []; let row = [], len = 0;
+  for (const w of words) {
+    if (row.length && len + w.length > st.max) { rows.push(row); row = []; len = 0; }
+    row.push(w); len += w.length + 1;
+  }
+  if (row.length) rows.push(row);
+  c.dataset.align = st.align || ['left', 'center', 'right', 'center'][Math.floor(rnd() * 4)];
+  c.style.setProperty('--fit', Math.min(1, 3.6 / rows.length).toFixed(2));
+  const plan = wordPlan(words);
+  const out = [];
+  let wi = 0, lastLook = '';
+  rows.forEach((r, ri) => {
+    const rowEl = document.createElement('div');
+    let look = st.looks[Math.floor(rnd() * st.looks.length)];
+    if (look === lastLook && st.looks.length > 1) look = st.looks[(st.looks.indexOf(look) + 1) % st.looks.length];
+    lastLook = look;
+    const anim = st.anims[Math.floor(rnd() * st.anims.length)];
+    rowEl.className = `row ${look}`;
+    const chars = r.join(' ').length;
+    rowEl.style.setProperty('--s', Math.max(0.5, Math.min(1.55, 8 / Math.max(chars, 3.5))).toFixed(2));
+    if (st.rot) rowEl.style.setProperty('--rot', `${((rnd() - 0.5) * st.rot).toFixed(1)}deg`);
+    rowEl.style.setProperty('--ri', ri);
+    r.forEach((w) => {
+      const outer = document.createElement('span'); outer.className = `w ${anim}`;
+      const inner = document.createElement('span'); inner.className = 'i'; inner.textContent = w;
+      inner.dataset.t = w;
+      outer.appendChild(inner); rowEl.appendChild(outer);
+      out.push({ el: outer, from: plan[wi][0], to: plan[wi][1], lit: false }); wi++;
+    });
+    c.appendChild(rowEl);
+  });
+  return out;
+}
+
+let wallLines = [];
+function posterRows(text) {
+  const box = $('lyrics-big');
+  const c = box.querySelector('.cur');
+  box.querySelector('.prev').textContent = '';
+  box.querySelector('.next').textContent = '';
+  // Echo Wall: the lines already sung stay behind, huge and soft
+  const st = LYRIC_STYLES[lstyle];
+  const wall = $('lyr-wall');
+  if (st && st.wall) {
+    const old = (posterRows.text || '').trim();
+    if (old && old !== wallLines[wallLines.length - 1]) wallLines = [...wallLines.slice(-3), old];
+    wall.innerHTML = '';
+    wallLines.forEach((t, i) => {
+      const d = document.createElement('div');
+      d.textContent = t; d.style.setProperty('--age', wallLines.length - 1 - i);
+      wall.appendChild(d);
+    });
+  } else if (wall.childElementCount) { wall.innerHTML = ''; wallLines = []; }
+  // the line that was just sung leaves in this style's own way
+  if (c.childElementCount && text !== posterRows.text) {
+    box.querySelectorAll('.ly.ghost').forEach((g) => g.remove());
+    const g = c.cloneNode(true);
+    g.classList.remove('cur'); g.classList.add('ghost', `out-${lstyle}`);
+    g.querySelectorAll('.w').forEach((w) => w.classList.remove('now'));
+    box.appendChild(g);
+    setTimeout(() => g.remove(), 900);
+  }
+  c.innerHTML = '';
+  posterRows.text = text === '♪' ? '' : text;
+  karaoke = []; singAlong.last = null;
+  if (!text.trim() || text === '♪') return;
+  let seed = 7; for (const ch of text) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296; };
+  karaoke = buildRows(c, text, LYRIC_STYLES[lstyle] ? lstyle : 'poster', rnd);
+}
+
+// Lyric colours: from the music video while it plays, otherwise from the cover.
+let lyricCols = null;
+function setLyricColors(a, b) {
+  const key = `${a}|${b}`;
+  if (key === lyricCols) return;
+  lyricCols = key;
+  root.style.setProperty('--l1', a.join(', '));
+  root.style.setProperty('--l2', b.join(', '));
+}
+// Lyric colours: the real colours of the video / cover, made readable.
+// One strong colour + a pale tint of it (or the cover's second colour), never
+// a made-up hue. Grey covers get clean white.
+let coverPair = [[255, 255, 255], [225, 225, 230]];
+function toHsl([r, g, b]) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, d ? d / (1 - Math.abs(2 * l - 1)) : 0, l];
+}
+function lyricPair(a, b) {
+  if (!a) return [[255, 255, 255], [225, 225, 230]];
+  const [h, s0] = toHsl(a);
+  if (s0 < 0.15) return [[255, 255, 255], [225, 225, 230]];
+  const main = hsl(h, Math.min(0.9, Math.max(0.55, s0)), 0.66);
+  if (b) {
+    const [h2, s2] = toHsl(b);
+    const dist = Math.min(Math.abs(h - h2), 360 - Math.abs(h - h2));
+    if (s2 >= 0.2 && dist >= 25) return [main, hsl(h2, Math.min(0.85, Math.max(0.5, s2)), 0.72)];
+  }
+  return [main, hsl(h, 0.45, 0.9)];
+}
+function partner([r, g, b]) {
+  // a second colour that goes with the first: same family, shifted hue
+  const mx = Math.max(r, g, b) / 255, mn = Math.min(r, g, b) / 255, d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r / 255 ? (((g - b) / 255 / d) % 6) : mx === g / 255 ? ((b - r) / 255 / d + 2) : ((r - g) / 255 / d + 4);
+  h = (h * 60 + 360 + 40) % 360;
+  return hsl(h, 0.9, 0.7);
+}
+
+function highlightLine(i) {
+  if (!lyricLines || !lyricLines.length) return;
+  const text = (k) => (lyricLines[k] ? lyricLines[k].text || '♪' : '');
+  if (i < 0) setLyricRows('', '', text(0));
+  else setLyricRows(i > 0 ? text(i - 1) : '', text(i), text(i + 1));
+}
+
+// Lyrics are timed to the song. A music video is often longer (an intro before
+// the song starts), so shift them by the difference; [ and ] fine-tune it.
+function lyricOffset() {
+  const s = current();
+  if (!s.track) return 0;
+  const manual = Number(localStorage.getItem(`pulse.offset.${s.track.title}\u0000${s.track.artist}`)) || 0;
+  let auto = 0;
+  if (s === inside && inside.songLen && inside.dur && inside.dur - inside.songLen > 4 && inside.dur - inside.songLen < 90) auto = inside.dur - inside.songLen;
+  return auto + manual;
+}
+function nudgeLyrics(d) {
+  const s = current();
+  if (!s.track) return;
+  const key = `pulse.offset.${s.track.title}\u0000${s.track.artist}`;
+  const v = Math.round(((Number(localStorage.getItem(key)) || 0) + d) * 10) / 10;
+  localStorage.setItem(key, String(v));
+  lyricIndex = -2;
+  toast(`Lyrics ${v === 0 ? 'back on time' : v > 0 ? `${v}s later` : `${-v}s earlier`}  ·  [ and ] to adjust`);
+}
+
+// The players report their position a few times a second, each report a
+// little early or late. Keep one steady clock and only nudge it gently toward
+// the reports, so lyrics never stutter forward or back.
+const posClock = { src: null, v: 0, at: 0 };
+function currentPosition() {
+  const s = current();
+  const now = performance.now();
+  const raw = Math.min(s.pos + (s.playing ? (now - s.at) / 1000 : 0), s.dur || Infinity);
+  if (!s.playing) { posClock.src = null; return raw; }
+  const pred = posClock.v + (now - posClock.at) / 1000;
+  const v = posClock.src !== s || Math.abs(pred - raw) > 0.4 ? raw : pred + (raw - pred) * 0.05;
+  posClock.src = s; posClock.v = v; posClock.at = now;
+  return Math.min(v, s.dur || Infinity);
+}
+function findLine(t) {
+  if (!lyricLines || !lyricLines.length) return -1;
+  let lo = 0, hi = lyricLines.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lyricLines[mid].t <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans;
+}
+
+$('lyrics-btn').classList.toggle('on', lyricsOn);
+$('lyrics-btn').addEventListener('click', () => {
+  lyricsOn = !lyricsOn;
+  localStorage.setItem('pulse.lyrics', lyricsOn ? 'on' : 'off');
+  $('lyrics-btn').classList.toggle('on', lyricsOn);
+  showLyrics(current());
+  if (lyricsOn) highlightLine(findLine(currentPosition() - lyricOffset() + LYRIC_LEAD));
+  toast(lyricsOn ? 'Big lyrics on' : 'Big lyrics off');
+});
+
+// -------------------------------------------------------------- controls
+function showToggles() {
+  const on = origin === 'inside';
+  const liked = isLiked();     // search.js: your YouTube Music likes
+  $('like-btn').classList.toggle('on', liked);
+  $('like-icon').setAttribute('href', liked ? '#i-heart-on' : '#i-heart');
+  $('shuffle-btn').classList.toggle('on', on && inside.shuffle);
+  $('repeat-btn').classList.toggle('on', on && inside.repeat !== 'off');
+  $('repeat-icon').setAttribute('href', on && inside.repeat === 'one' ? '#i-repeat-one' : '#i-repeat');
+  $('repeat-btn').title = { off: 'Repeat: off', all: 'Repeat: all', one: 'Repeat: this song' }[on ? inside.repeat || 'off' : 'off'];
+}
+function control(cmd) {
+  // the heart saves the song to your YouTube Music likes, wherever it plays (SoundCloud: its own like)
+  if (cmd === 'like' && !(origin === 'inside' && inside.service === 'soundcloud')) { toggleLike(); return; }
+  if (['like', 'repeat', 'shuffle'].includes(cmd)) {
+    if (origin !== 'inside' || !inside.service) { toast('Like, repeat and shuffle work for songs playing in Pulse'); return; }
+    if (cmd === 'like') { inside.liked = !inside.liked; if (inside.liked) toast('Added to your liked songs'); }
+    if (cmd === 'shuffle') inside.shuffle = !inside.shuffle;
+    if (cmd === 'repeat') inside.repeat = { off: 'all', all: 'one', one: 'off' }[inside.repeat || 'off'];
+    showToggles();
+    window.pulse.svc.control(inside.service, cmd);
+    return;
+  }
+  if (origin === 'inside' && inside.service) window.pulse.svc.control(inside.service, cmd);
+  else command(cmd);
+}
+
+// Click or drag the progress bar to move through the song (Pulse's own
+// players and apps like Spotify).
+function seekTo(frac) {
+  const src = current();
+  if (!src.dur) return;
+  const t = Math.max(0, Math.min(1, frac)) * src.dur;
+  if (origin === 'inside' && inside.service) window.pulse.svc.seek(inside.service, t);
+  else command('seek', { position: t });
+  src.pos = t; src.at = performance.now();
+  lyricIndex = -2;
+  if (compKey) compSync.reset();
+}
+let scrubbing = false;
+const scrubFrac = (e) => { const r = $('progress').getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
+$('progress').addEventListener('pointerdown', (e) => {
+  if (!current().dur) return;
+  scrubbing = true; $('progress').setPointerCapture(e.pointerId); body.classList.add('scrubbing');
+  $('bar-fill').style.width = `${Math.max(0, Math.min(1, scrubFrac(e))) * 100}%`;
+});
+$('progress').addEventListener('pointermove', (e) => {
+  if (scrubbing) $('bar-fill').style.width = `${Math.max(0, Math.min(1, scrubFrac(e))) * 100}%`;
+});
+$('progress').addEventListener('pointerup', (e) => {
+  if (!scrubbing) return;
+  scrubbing = false; body.classList.remove('scrubbing');
+  seekTo(scrubFrac(e));
+});
+
+// ---------------------------------------------------------------- overlays
+// The service page is a real browser view drawn on top of everything, so it
+// steps aside while a menu or search is open.
+function syncPage() {
+  if (pageOpen && !overlay) window.pulse.svc.show(source, hostRect());
+  else window.pulse.svc.hide();
+}
+function openOverlay(name) {
+  closeOverlay();
+  overlay = name;
+  if (name === 'search') {
+    $('search-panel').classList.remove('hidden');
+    $('search-backdrop').classList.remove('hidden');
+    setTimeout(() => { searchBox.focus(); searchBox.select(); }, 0);
+    if (!searchBox.value.trim()) runSearch('');      // your playlists
+  } else if (name === 'src') {
+    $('src-menu').classList.remove('hidden');
+  } else if (name === 'lstyle') {
+    $('ls-picker').classList.remove('hidden');
+    playPreviews();
+  } else if (name === 'settings') {
+    $('settings').classList.remove('hidden');
+    window.pulse.login.get().then((v) => { $('opt-login').checked = v; });
+    window.pulse.info().then((i) => { $('opt-version').textContent = `Pulse ${i.version}`; });
+    window.pulse.update.get().then(showUpdate);
+  }
+  syncPage();
+}
+function closeOverlay() {
+  if (!overlay) return;
+  $('search-panel').classList.add('hidden');
+  $('search-backdrop').classList.add('hidden');
+  $('src-menu').classList.add('hidden');
+  $('settings').classList.add('hidden');
+  $('pl-menu').classList.add('hidden');
+  $('ls-picker').classList.add('hidden');
+  searchBox.blur();
+  overlay = null;
+  syncPage();
+}
+document.addEventListener('mousedown', (e) => {
+  if (!overlay || overlay === 'search') return;
+  if (!e.target.closest('#src-menu, #settings, #src-btn, #settings-btn, #pl-menu, #addpl-btn, #ls-picker')) closeOverlay();
+});
+
+// --------------------------------------------------------------- sources
+function setSource(id) {
+  if (!SOURCES[id]) id = 'ytmusic';
+  source = id;
+  localStorage.setItem('pulse.source', id);
+  document.querySelectorAll('#src-menu [data-src]').forEach((b) => b.classList.toggle('on', b.dataset.src === id));
+  $('src-icon').setAttribute('href', `#s-${id}`);
+  const svc = SOURCES[id];
+  $('page-btn').classList.toggle('hidden', !svc.inside);
+  $('page-btn').title = svc.inside ? `Open ${svc.name} (sign in, playlists, library)` : '';
+  $('search').placeholder = `Search ${svc.name}`;
+  if (svc.inside) window.pulse.svc.open(id);   // start loading it in the background
+  if (pageOpen && !svc.inside) setPage(false); else syncPage();
+  renderHistory();
+}
+
+function hostRect() {
+  const r = $('service-host').getBoundingClientRect();
+  return { x: r.left, y: r.top, width: r.width, height: r.height };
+}
+function setPage(open) {
+  pageOpen = open && SOURCES[source].inside;
+  body.classList.toggle('page-open', pageOpen);
+  $('service-host').classList.toggle('hidden', !pageOpen);
+  $('page-btn').classList.toggle('on', pageOpen);
+  updateBackground();
+  requestAnimationFrame(syncPage);
+}
+new ResizeObserver(() => { if (pageOpen) syncPage(); }).observe($('service-host'));
+
+// Play a song (from search, history or a card) on the chosen source.
+async function playSong(song, { pauseOthers = true } = {}) {
+  if (!SOURCES[source].inside) {
+    command('open_spotify', { title: song.title, artist: song.artist });
+    return;
+  }
+  if (source === 'ytmusic') return playOnYT(song, { pauseOthers });   // instant, exact (search.js)
+  const name = SOURCES[source].name;
+  toast(`Starting on ${name}…`, 15000);
+  if (pauseOthers && outside.playing) command('toggle');   // pause the other app so they don't overlap
+  const res = await window.pulse.svc.play(source, { title: song.title, artist: song.artist || '', preferVideo: videoBg });
+  if (res && res.ok) toast(`Playing on ${name}`);
+  else toast((res && res.error) || `Couldn't start it on ${name}.`, 6000);
+}
+window.__pulseTestPlay = async (svc, q) => {
+  setSource(svc);
+  await playSong({ title: q, artist: '' }, { pauseOthers: false });
+  console.warn(`[test] play finished: ${$('toast').textContent}`);
+};
+window.__pulseTestMenu = () => openOverlay('src');
+
+// ------------------------------------------------------------ animation
+const fmt = (s) => {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+};
+const vizBars = [...document.querySelectorAll('#viz i')];
+
+function frame() {
+  const src = current();
+  const playing = src.playing;
+  body.classList.toggle('playing', playing);
+
+  // beat light: fast attack, smooth fall-off, calm when paused
+  const target = playing ? Math.max(Math.pow(incoming, 1.6) * 0.8, kick) : 0;
+  shown = target > shown ? shown + (target - shown) * 0.6 : shown * 0.92;
+  kick *= 0.85; incoming *= 0.95; mids *= 0.95;
+  root.style.setProperty('--lvl', shown.toFixed(3));
+
+  const tnow = performance.now() / 1000;
+  vizBars.forEach((b, i) => {
+    const wobble = 0.5 + 0.5 * Math.sin(tnow * (5 + i * 1.7) + i);
+    const v = playing ? (i % 2 ? shown : mids) * (0.45 + 0.55 * wobble) : 0;
+    b.style.height = `${4 + v * 20}px`;
+  });
+
+  if (shownTrack) {
+    const p = currentPosition();
+    if (!scrubbing) $('bar-fill').style.width = src.dur ? `${(p / src.dur) * 100}%` : '0%';
+    $('t-pos').textContent = fmt(p);
+    $('t-dur').textContent = fmt(src.dur);
+    const lp = p - lyricOffset();
+    const i = findLine(lp + LYRIC_LEAD);
+    if (i !== lyricIndex) { lyricIndex = i; if (lyricsOn) highlightLine(i); }
+    if (lyricsOn) singAlong(lp);
+    // before the singing starts and in long instrumental parts, show the covers instead
+    const nextT = lyricLines && lyricLines.length ? (lyricIndex < 0 ? lyricLines[0].t : lyricLines[lyricIndex + 1] && !(lyricLines[lyricIndex].text || '').trim() ? lyricLines[lyricIndex + 1].t : null) : null;
+    // pauses: once a line has been sung and the next one is a while away, clear
+    // the screen instead of leaving old words up
+    let rest = nextT != null && nextT - (lp + LYRIC_LEAD) > 2;
+    if (!rest && lyricLines && lyricIndex >= 0) {
+      const ln = lyricLines[lyricIndex], nx = lyricLines[lyricIndex + 1];
+      const doneAt = ln.t + lineSpan(lyricIndex) + 1.1;
+      rest = !(ln.text || '').trim() || (lp > doneAt && (!nx || nx.t - (lp + LYRIC_LEAD) > 1.5));
+    }
+    body.classList.toggle('ly-gap', rest);
+  }
+  liveColour();
+  if (trailsOn) trails.frame({ lvl: shown, sides: glide.sides.map((c) => c.map(Math.round)), playing });
+  edgeFrame(playing);
+  iconFrame(playing);
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- volume
+const volRange = $('vol-range');
+function showVolume(v) {
+  volume = Math.max(0, Math.min(1, v));
+  volRange.value = Math.round(volume * 100);
+  volRange.style.setProperty('--v', `${volume * 100}%`);
+  $('vol-icon').setAttribute('href', volume === 0 ? '#i-vol-off' : volume < 0.5 ? '#i-vol-low' : '#i-vol');
+}
+function setVolume(v) {
+  showVolume(v);
+  if (origin === 'inside' && inside.service) window.pulse.svc.volume(inside.service, volume);
+  else command('volume', { level: volume });
+}
+volRange.addEventListener('input', () => { volDragging = true; setVolume(volRange.value / 100); });
+volRange.addEventListener('change', () => { setTimeout(() => { volDragging = false; }, 800); });
+$('vol').addEventListener('wheel', (e) => { e.preventDefault(); setVolume(volume + (e.deltaY < 0 ? 0.05 : -0.05)); }, { passive: false });
+$('vol-btn').addEventListener('click', () => {
+  if (volume > 0) { volBeforeMute = volume; setVolume(0); } else setVolume(volBeforeMute || 0.7);
+});
+showVolume(1);
+
+// ---------------------------------------------------------------- clock
+function tickClock() {
+  const now = new Date();
+  $('time').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, '');
+  $('date').textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+// ---------------------------------------------------------------- wiring
+$('opt-clear').addEventListener('click', () => {
+  history = shownTrack && !shownTrack.ad ? [{ title: shownTrack.title, artist: shownTrack.artist, art: shownTrack.art || null }] : [];
+  saveHistory(); renderHistory(); renderCards();
+  toast('Continue Playing cleared');
+});
+$('opt-videos').addEventListener('change', (e) => {
+  command('set_option', { key: 'follow_videos', value: e.target.checked });
+  toast(e.target.checked ? 'Videos in your browser will show in Pulse too' : 'Regular browser videos are ignored now');
+});
+// Light trails running around the window border, in the video's colours
+const trails = window.PulseTrails($('trails'), { inset: 1.5, radius: 8 });
+let trailsOn = localStorage.getItem('pulse.trails') !== 'off';
+body.classList.toggle('no-trails', !trailsOn);
+$('opt-trails').checked = trailsOn;
+$('opt-trails').addEventListener('change', (e) => {
+  trailsOn = e.target.checked;
+  localStorage.setItem('pulse.trails', trailsOn ? 'on' : 'off');
+  body.classList.toggle('no-trails', !trailsOn);
+  if (!trailsOn) trails.frame({ lvl: 0, playing: false });
+});
+// Showcase layout: tall see-through clock, song under it, floating controls
+let showcase = localStorage.getItem('pulse.layout') !== 'classic';
+body.classList.toggle('sc', showcase);
+$('opt-showcase').checked = showcase;
+$('opt-showcase').addEventListener('change', (e) => {
+  showcase = e.target.checked;
+  localStorage.setItem('pulse.layout', showcase ? 'showcase' : 'classic');
+  body.classList.toggle('sc', showcase);
+});
+$('opt-videobg').checked = videoBg;
+$('opt-videobg').addEventListener('change', (e) => {
+  videoBg = e.target.checked;
+  localStorage.setItem('pulse.videobg', videoBg ? 'on' : 'off');
+  updateBackground();
+  window.pulse.svc.preferVideo(videoBg);
+});
+window.pulse.svc.preferVideo(videoBg);
+
+// Songs from Spotify and other apps get their music video behind Pulse too:
+// YouTube Music plays it muted and follows that app's position.
+let compKey = null, compOffset = 0;
+window.pulse.svc.onCompanion((s) => {
+  companionState = compKey ? s : null;
+  if (s && s.palette && origin === 'outside') takePalette(s.palette);
+  updateBackground();
+});
+setInterval(() => {
+  const t = outside.track;
+  const want = videoBg && origin === 'outside' && t && !t.ad && !inside.playing && !pageOpen;
+  if (!want) {
+    if (compKey) { compKey = null; companionState = null; window.pulse.companion.stop(); updateBackground(); }
+    return;
+  }
+  const key = `${t.title}\u0000${t.artist}`;
+  if (key !== compKey) {
+    compKey = key; companionState = null; compOffset = 0; compSync.reset(); updateBackground();
+    window.pulse.companion.start({ title: t.title, artist: t.artist || '' });
+  }
+  const pos = outside.pos + (outside.playing ? (performance.now() - outside.at) / 1000 : 0);
+  window.pulse.companion.follow(pos + compOffset, outside.playing);
+  if (outside.playing && companionState && companionState.hasVideo) compSync.tick();
+}, 1000);
+
+// Line the video up with the song by ear: compare the loudness pattern of what
+// your speakers play (the song) with the muted video's own soundtrack, find the
+// shift where they match best, and move the video by that much. Handles intros,
+// skits and outros of any length.
+const compSync = (() => {
+  const BIN = 50;                      // ms
+  let heard = [], busy = false, lastRun = 0, since = 0;
+  const reset = () => { heard = []; since = Date.now(); };
+  const hear = (ts, e) => { heard.push([ts, e || 0]); if (heard.length > 4000) heard.splice(0, heard.length - 3400); };
+  // samples -> onset strength per 50 ms bin (rises in loudness; volume doesn't matter)
+  function onsets(samples, t0, n) {
+    const bins = new Float32Array(n).fill(NaN);
+    for (const [t, e] of samples) {
+      const i = Math.floor((t - t0) / BIN);
+      if (i >= 0 && i < n) bins[i] = Math.max(isNaN(bins[i]) ? 0 : bins[i], e);
+    }
+    let last = 0;
+    for (let i = 0; i < n; i++) { if (isNaN(bins[i])) bins[i] = last; else last = bins[i]; }
+    const out = new Float32Array(n);
+    for (let i = 1; i < n; i++) out[i] = Math.max(0, Math.log(bins[i] + 1e-4) - Math.log(bins[i - 1] + 1e-4));
+    let m = 0; for (let i = 0; i < n; i++) m += out[i]; m /= n || 1;
+    for (let i = 0; i < n; i++) out[i] -= m;
+    return out;
+  }
+  async function tick() {
+    const now = Date.now();
+    if (busy || now - lastRun < 3000) return;
+    busy = true; lastRun = now;
+    try {
+      const vid = await window.pulse.companion.envelope(Math.max(since, now - 60000));
+      if (!vid || vid.length < 300) return;            // need ~8 s of video sound
+      const t0 = Math.max(vid[0][0], heard.length ? heard[0][0] : now, since), t1 = Math.min(vid[vid.length - 1][0], now);
+      const n = Math.floor((t1 - t0) / BIN);
+      if (n < 160) return;
+      const V = onsets(vid, t0, n), S = onsets(heard, t0, n);
+      const maxLag = Math.min(800, n - 120);            // up to ±40 s, always ≥ 6 s of overlap
+      let best = -Infinity, bestK = 0, sum = 0, cnt = 0;
+      for (let k = -maxLag; k <= maxLag; k++) {
+        let c = 0, vv = 0, ss = 0;
+        const a = Math.max(0, -k), b = Math.min(n, n - k);
+        for (let i = a; i < b; i++) { const x = V[i], y = S[i + k]; c += x * y; vv += x * x; ss += y * y; }
+        const r = vv && ss ? c / Math.sqrt(vv * ss) : 0;
+        sum += r; cnt++;
+        if (r > best) { best = r; bestK = k; }
+      }
+      const mean = sum / (cnt || 1);
+      // only trust a clear match (same recording); live versions / remixes are left alone
+      if (best < 0.25 || best < mean + 0.18) return;
+      const shift = bestK * BIN / 1000;                // video is this many seconds ahead of the song
+      if (Math.abs(shift) < 0.12) return;
+      compOffset -= shift;
+      await window.pulse.companion.nudge(shift);
+      since = Date.now() + 600;                        // the video jumps; listen afresh after it
+      if (window.__pulseDebugSync) console.warn(`[sync] shift ${shift.toFixed(2)}s r=${best.toFixed(2)} offset ${compOffset.toFixed(2)}`);
+    } finally { busy = false; }
+  }
+  return { hear, tick, reset };
+})();
+window.pulse.onToast((text, ms) => toast(text, ms));
+document.querySelectorAll('[data-signin]').forEach((b) => b.addEventListener('click', () => {
+  closeOverlay();
+  if (b.dataset.signin === 'ytmusic') {
+    // Google only accepts sign-in from a real browser: Pulse opens an Edge window for it
+    setSource('ytmusic');
+    if (pageOpen) setPage(false);
+    window.pulse.googleSignIn();
+    return;
+  }
+  setSource(b.dataset.signin);
+  setPage(true);
+  toast(`Sign in on ${SOURCES[b.dataset.signin].name} with your Premium / Go+ account — no ads after that`, 7000);
+}));
+$('opt-login').addEventListener('change', async (e) => {
+  e.target.checked = await window.pulse.login.set(e.target.checked);
+  toast(e.target.checked ? 'Pulse will start with Windows' : 'Pulse won\'t start with Windows');
+});
+document.querySelectorAll('#controls [data-cmd]').forEach((b) => b.addEventListener('click', () => control(b.dataset.cmd)));
+document.querySelectorAll('#src-menu [data-src]').forEach((b) => b.addEventListener('click', () => {
+  setSource(b.dataset.src);
+  closeOverlay();
+  toast(SOURCES[source].inside ? `Songs will play on ${SOURCES[source].name}` : 'Songs will open in Spotify');
+}));
+$('src-btn').addEventListener('click', () => (overlay === 'src' ? closeOverlay() : openOverlay('src')));
+$('settings-btn').addEventListener('click', () => (overlay === 'settings' ? closeOverlay() : openOverlay('settings')));
+$('search-btn').addEventListener('click', () => (overlay === 'search' ? closeOverlay() : openOverlay('search')));
+$('page-btn').addEventListener('click', () => setPage(!pageOpen));
+$('full-btn').addEventListener('click', () => window.pulse.window('fullscreen'));
+document.querySelectorAll('[data-win]').forEach((b) => b.addEventListener('click', () => window.pulse.window(b.dataset.win)));
+document.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && (e.code === 'KeyK' || e.code === 'KeyF')) { e.preventDefault(); openOverlay('search'); return; }
+  if (e.code === 'F11') { e.preventDefault(); window.pulse.window('fullscreen'); return; }
+  if (e.code === 'Escape') { if (overlay) closeOverlay(); else if (pageOpen) setPage(false); return; }
+  if (e.target.closest('input')) return; // typing in a box
+  if (e.code === 'Space') { e.preventDefault(); control('toggle'); }
+  if (e.code === 'ArrowRight' && e.ctrlKey) control('next');
+  if (e.code === 'ArrowLeft' && e.ctrlKey) control('prev');
+  if (e.code === 'KeyL' && !e.ctrlKey) $('lyrics-btn').click();
+  if (e.code === 'BracketLeft') nudgeLyrics(-0.5);
+  if (e.code === 'BracketRight') nudgeLyrics(0.5);
+  if (e.code === 'ArrowUp' && e.ctrlKey) setVolume(volume + 0.05);
+  if (e.code === 'ArrowDown' && e.ctrlKey) setVolume(volume - 0.05);
+  if (e.code === 'KeyV' && !e.ctrlKey) { $('opt-videobg').click(); toast(videoBg ? 'Music video on' : 'Music video off'); }
+});
+
+tickClock();
+setInterval(tickClock, 1000);
+setSource(source);
+refresh();
+connect();
+requestAnimationFrame(frame);
+
+
+// ============================================================ up next
+let queueOpen = localStorage.getItem('pulse.queue') === 'open';
+let queueItems = [];
+function setQueue(open) {
+  queueOpen = open;
+  localStorage.setItem('pulse.queue', open ? 'open' : 'closed');
+  $('queue').classList.toggle('hidden', !open);
+  $('queue-btn').classList.toggle('on', open);
+  body.classList.toggle('queue-open', open);
+}
+window.pulse.svc.onQueue((q) => {
+  const items = (q && q.items) || [];
+  const sig = items.map((i) => i.title + i.index).join('|');
+  if (sig === queueItems.sig) return;
+  queueItems = items; queueItems.sig = sig;
+  renderQueue();
+});
+function renderQueue() {
+  const list = $('queue-list');
+  list.innerHTML = '';
+  queueItems.forEach((it) => {
+    const li = document.createElement('li');
+    if (it.current) li.className = 'current';
+    const meta = document.createElement('div'); meta.className = 'meta';
+    const t = document.createElement('div'); t.className = 't'; t.textContent = tidyTitle(it.title, it.artist);
+    const a = document.createElement('div'); a.className = 'a'; a.textContent = tidyArtist(it.artist);
+    meta.append(t, a);
+    const d = document.createElement('div'); d.className = 'd'; d.textContent = it.current ? '' : it.dur;
+    const eq = document.createElement('div'); eq.className = 'eq'; eq.innerHTML = '<i></i><i></i><i></i>';
+    li.append(picture(it.art), meta, it.current ? eq : d);
+    li.title = it.current ? 'Playing now' : 'Play this now';
+    li.addEventListener('click', () => { if (!it.current) window.pulse.svc.queuePlay('ytmusic', it.index); });
+    list.appendChild(li);
+  });
+  $('queue-empty').classList.toggle('hidden', queueItems.length > 0);
+  $('q-sub').textContent = queueItems.length > 1 ? `${queueItems.length - 1} songs after this one` : '';
+}
+$('queue-btn').addEventListener('click', () => setQueue(!queueOpen));
+$('queue-close').addEventListener('click', () => setQueue(false));
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input')) return;
+  if (e.code === 'KeyQ' && !e.ctrlKey) setQueue(!queueOpen);
+});
+setQueue(queueOpen);
+
+// ============================================================ lyric styles
+lstyle = OLD_STYLE[lstyle] || lstyle;
+function setLyricStyle(v) {
+  if (!LYRIC_STYLES[v]) v = 'poster';
+  lstyle = v;
+  localStorage.setItem('pulse.lstyle', v);
+  Object.keys(LYRIC_STYLES).forEach((x) => body.classList.toggle(`ls-${x}`, x === v));
+  const box = $('lyrics-big');
+  box.className = box.className.replace(/\blstyle-\S+/g, '').trim();
+  box.classList.add('lyr', `lstyle-${v}`);
+  body.classList.toggle('lp', LYRIC_STYLES[v].layout === 'rows');
+  lyricIndex = -2;   // redraw the current line in the new style
+  $('opt-lstyle-name').textContent = LYRIC_STYLES[v].name;
+  document.querySelectorAll('#ls-grid .ls-tile').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+}
+
+// The style picker: every tile plays a little live preview of its style.
+const PREVIEW_TEXT = 'feel the night tonight';
+function buildPicker() {
+  const grid = $('ls-grid');
+  grid.innerHTML = '';
+  for (const [id, st] of Object.entries(LYRIC_STYLES)) {
+    const b = document.createElement('button');
+    b.className = 'ls-tile'; b.dataset.v = id;
+    const pv = document.createElement('div');
+    pv.className = `lyr lyr-prev lstyle-${id} ${st.layout === 'rows' ? 'is-rows' : 'is-line'}`;
+    const cur = document.createElement('div'); cur.className = 'ly cur';
+    pv.appendChild(cur);
+    if (st.wall) { const wl = document.createElement('div'); wl.className = 'lyr-wall'; wl.innerHTML = '<div style="--age:0">all night</div>'; pv.prepend(wl); }
+    b.append(pv, Object.assign(document.createElement('span'), { className: 'ls-name', textContent: st.name }));
+    b.addEventListener('click', () => { setLyricStyle(id); toast(`Lyrics: ${st.name}`); });
+    grid.appendChild(b);
+  }
+  setLyricStyle(lstyle);
+}
+function playPreviews() {
+  clearInterval(previewTimer);
+  let step = 0;
+  const tiles = [...document.querySelectorAll('#ls-grid .ls-tile')];
+  const sets = tiles.map((t) => {
+    const id = t.dataset.v, cur = t.querySelector('.cur');
+    cur.innerHTML = '';
+    if (LYRIC_STYLES[id].layout === 'rows') {
+      let seed = 11; const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296; };
+      return buildRows(cur, PREVIEW_TEXT, id, rnd);
+    }
+    return PREVIEW_TEXT.split(' ').map((w, i) => {
+      if (i) cur.appendChild(document.createTextNode(' '));
+      const s = document.createElement('span'); s.textContent = w; cur.appendChild(s);
+      return { el: s };
+    });
+  });
+  previewTimer = setInterval(() => {
+    if (overlay !== 'lstyle') { clearInterval(previewTimer); return; }
+    step++;
+    sets.forEach((ws) => ws.forEach((k, i) => {
+      const on = step > i && step <= ws.length + 4;
+      k.el.classList.toggle('hit', on);
+      k.el.classList.toggle('now', step === i + 1);
+      k.el.style.setProperty('--k', on ? 1 : 0);
+    }));
+    if (step > ws_len(sets) + 5) step = 0;
+  }, 380);
+}
+const ws_len = (sets) => Math.max(...sets.map((s) => s.length));
+$('opt-lstyle').addEventListener('click', () => openOverlay('lstyle'));
+$('lyrics-btn').addEventListener('contextmenu', (e) => { e.preventDefault(); openOverlay('lstyle'); });
+buildPicker();
+
+// Instrumental parts: a note and a bar that fills up until the singing starts again.
+
+// ============================================================ screen glow
+let edgeOn = localStorage.getItem('pulse.edge') === 'on';
+let edgePos = localStorage.getItem('pulse.edgepos') || 'all';
+let edgeDisplays = JSON.parse(localStorage.getItem('pulse.edgedisplays') || 'null');   // null = all screens
+function sendEdgeConfig() {
+  window.pulse.edge.config({ on: edgeOn, pos: edgePos, displays: edgeDisplays });
+  $('opt-edge').checked = edgeOn;
+  document.querySelectorAll('#opt-edgepos button').forEach((b) => b.classList.toggle('on', b.dataset.v === edgePos));
+  $('opt-edgepos').classList.toggle('off', !edgeOn);
+  $('opt-displays').classList.toggle('off', !edgeOn);
+}
+async function renderDisplays() {
+  const list = await window.pulse.edge.displays();
+  const box = $('opt-displays');
+  box.innerHTML = '';
+  if (list.length < 2) return;
+  list.forEach((d, i) => {
+    const lab = document.createElement('label'); lab.className = 'row';
+    const cb = document.createElement('input'); cb.type = 'checkbox';
+    cb.checked = !edgeDisplays || edgeDisplays.includes(d.id);
+    cb.addEventListener('change', () => {
+      const all = list.map((x) => x.id);
+      let cur = edgeDisplays || all.slice();
+      cur = cb.checked ? [...new Set([...cur, d.id])] : cur.filter((x) => x !== d.id);
+      edgeDisplays = cur.length === all.length ? null : cur;
+      localStorage.setItem('pulse.edgedisplays', JSON.stringify(edgeDisplays));
+      sendEdgeConfig();
+    });
+    lab.append(cb, document.createTextNode(` Screen ${i + 1} · ${d.width} × ${d.height}${d.primary ? ' (main)' : ''}`));
+    box.appendChild(lab);
+  });
+}
+$('opt-edge').addEventListener('change', (e) => {
+  edgeOn = e.target.checked;
+  localStorage.setItem('pulse.edge', edgeOn ? 'on' : 'off');
+  sendEdgeConfig();
+  toast(edgeOn ? 'Your screen edges glow with the music' : 'Screen glow off');
+});
+document.querySelectorAll('#opt-edgepos button').forEach((b) => b.addEventListener('click', () => {
+  edgePos = b.dataset.v; localStorage.setItem('pulse.edgepos', edgePos); sendEdgeConfig();
+}));
+$('settings-btn').addEventListener('click', renderDisplays);
+sendEdgeConfig();
+
+let lastEdgeSend = 0;
+function edgeFrame(playing) {
+  if (!edgeOn) return;
+  const now = performance.now();
+  if (now - lastEdgeSend < 33) return;            // ~30 updates a second
+  if (!playing && shown < 0.01 && edgeFrame.idle) return;   // rest while paused
+  edgeFrame.idle = !playing && shown < 0.01;
+  lastEdgeSend = now;
+  window.pulse.edge.frame({ lvl: +shown.toFixed(3), c: accent, sides: glide.sides.map((c) => c.map(Math.round)), playing });
+}
+
+// ============================================================ taskbar / tray icon
+// The window's icon becomes the cover with a ring that pulses on the beat.
+const ico = document.createElement('canvas'); ico.width = ico.height = 64;
+const icx = ico.getContext('2d');
+let icoArt = null, icoArtSrc = null, lastIcon = 0, iconIdle = false;
+async function loadIconArt(src) {
+  icoArtSrc = src; icoArt = null;
+  if (!src) return;
+  try {
+    const data = await window.pulse.artData(src);      // fetched by the app, so the canvas stays readable
+    if (icoArtSrc !== src || !data) return;
+    const img = new Image();
+    img.onload = () => { if (icoArtSrc === src) { icoArt = img; iconIdle = false; } };
+    img.src = data;
+  } catch { /* keep the plain ring */ }
+}
+function iconFrame(playing) {
+  const want = shownTrack && shownTrack.art && !shownTrack.ad ? shownTrack.art : null;
+  if (want !== icoArtSrc) { loadIconArt(want); iconIdle = false; }
+  const now = performance.now();
+  if (now - lastIcon < 125) return;               // 8 times a second is plenty for an icon
+  if (!playing && iconIdle) return;
+  lastIcon = now;
+  iconIdle = !playing;
+  const [r, g, b] = accent;
+  icx.clearRect(0, 0, 64, 64);
+  const ring = playing ? shown : 0;
+  // glow ring
+  icx.lineWidth = 4 + ring * 3;
+  icx.strokeStyle = `rgba(${r},${g},${b},${0.55 + ring * 0.45})`;
+  icx.shadowColor = `rgb(${r},${g},${b})`; icx.shadowBlur = 4 + ring * 10;
+  icx.beginPath(); icx.arc(32, 32, 27, 0, Math.PI * 2); icx.stroke();
+  icx.shadowBlur = 0;
+  // cover inside
+  icx.save();
+  icx.beginPath(); icx.arc(32, 32, 22 - ring * 1.5, 0, Math.PI * 2); icx.clip();
+  if (icoArt) icx.drawImage(icoArt, 6, 6, 52, 52);
+  else { icx.fillStyle = `rgb(${r},${g},${b})`; icx.fillRect(0, 0, 64, 64); icx.fillStyle = '#fff'; icx.beginPath(); icx.arc(32, 32, 6, 0, Math.PI * 2); icx.fill(); }
+  icx.restore();
+  window.pulse.setIcon(ico.toDataURL('image/png'), shownTrack ? `${shownTrack.title} · ${shownTrack.artist}` : 'Pulse', playing);
+}
+
+window.pulse.onTray((a) => {
+  if (a === 'edge') { $('opt-edge').click(); return; }
+  control(a);
+});
+
+// ---------------------------------------------------- video quality
+let bestQ = localStorage.getItem('pulse.bestq') !== 'off';
+$('opt-bestq').checked = bestQ;
+window.pulse.svc.bestQuality(bestQ);
+$('opt-bestq').addEventListener('change', (e) => {
+  bestQ = e.target.checked;
+  localStorage.setItem('pulse.bestq', bestQ ? 'on' : 'off');
+  window.pulse.svc.bestQuality(bestQ);
+  toast(bestQ ? 'Music videos play in the best quality they have' : 'YouTube Music picks the video quality');
+});
+window.pulse.svc.onQuality((q) => { $('opt-quality').textContent = q ? `Now playing in ${q}` : ''; });
+
+// ------------------------------------------------------------ updates
+// Settings shows where the self-update is; "Restart to update" installs it now.
+let updateState = null;
+function showUpdate(u) {
+  updateState = u;
+  const b = $('opt-update');
+  const text = {
+    dev: 'Updates: off in the dev copy', idle: 'Check for updates', checking: 'Checking…', latest: 'Up to date',
+    downloading: `Downloading ${u.version || ''} · ${u.percent || 0}%`, ready: `Restart to update to ${u.version}`, error: 'Check for updates',
+  }[u.state] || 'Check for updates';
+  b.textContent = text;
+  b.disabled = ['dev', 'checking', 'downloading'].includes(u.state);
+  b.classList.toggle('ready', u.state === 'ready');
+}
+window.pulse.update.on(showUpdate);
+$('opt-update').addEventListener('click', () => {
+  if (updateState && updateState.state === 'ready') window.pulse.update.install();
+  else window.pulse.update.check().then(showUpdate);
+});

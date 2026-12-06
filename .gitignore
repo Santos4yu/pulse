@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+helper/__pycache__/
+*.pyc
+*.exe
+*.blockmap
+.env

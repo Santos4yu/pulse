@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data: https:; connect-src ws://127.0.0.1:8765 ws://127.0.0.1:8775; style-src 'self' 'unsafe-inline'" />
+  <title>Pulse</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- icon set (Lucide-style line icons + simple service marks) -->
+  <svg width="0" height="0" style="position:absolute">
+    <defs>
+      <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 20 9 12l10-8z" fill="currentColor"/><path d="M5 19V5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+      <symbol id="i-next" viewBox="0 0 24 24"><path d="m5 4 10 8-10 8z" fill="currentColor"/><path d="M19 5v14" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5Z" fill="currentColor"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2" fill="currentColor"/><rect x="14" y="4" width="4.5" height="16" rx="1.2" fill="currentColor"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.2-4.2"/></symbol>
+      <symbol id="i-lyrics" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></symbol>
+      <symbol id="i-window" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></symbol>
+      <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+
+      <symbol id="i-vol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+      <symbol id="i-vol-low" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></symbol>
+      <symbol id="i-vol-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z" fill="currentColor"/><path d="m16 9 6 6M22 9l-6 6"/></symbol>
+
+      <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12.6 12 20l-7.5-7.4A5 5 0 0 1 12 6a5 5 0 0 1 7.5 6.6z"/></symbol>
+      <symbol id="i-heart-on" viewBox="0 0 24 24"><path d="M19.5 12.6 12 20l-7.5-7.4A5 5 0 0 1 12 6a5 5 0 0 1 7.5 6.6z" fill="currentColor"/></symbol>
+      <symbol id="i-repeat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+      <symbol id="i-repeat-one" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/><path d="M11 10h1v4"/></symbol>
+      <symbol id="i-shuffle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/><path d="m18 2 4 4-4 4M2 6h1.9c1.5 0 2.9.9 3.6 2.2M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/><path d="m18 14 4 4-4 4"/></symbol>
+      <symbol id="i-addpl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h12M3 11h12M3 16h7"/><circle cx="17.5" cy="16.5" r="4.5"/><path d="M17.5 14.5v4M15.5 16.5h4"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h13M3 12h13M3 18h9"/><path d="M19 15v6M16 18h6"/></symbol>
+      <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+
+      <!-- service marks -->
+      <symbol id="s-ytmusic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#FF0033"/><circle cx="12" cy="12" r="6.3" fill="none" stroke="#fff" stroke-width="1.4"/><path d="M10.2 9.2v5.6l4.6-2.8z" fill="#fff"/></symbol>
+      <symbol id="s-soundcloud" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="#FF5500"/><path d="M17.6 11.1a3 3 0 0 0-1.1.2 4.6 4.6 0 0 0-4.6-4.1c-.5 0-1 .1-1.4.3v8.9h7.1a2.65 2.65 0 0 0 0-5.3Z" fill="#fff"/><path d="M9.3 8v8.4M7.9 9.3v7.1M6.5 10.4v6M5.1 11.6v4.8M3.8 12.8v3.6" stroke="#fff" stroke-width=".9" stroke-linecap="round"/></symbol>
+      <symbol id="s-spotify" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#1ED760"/><path d="M6.2 9.1c3.9-1.2 8.4-.8 11.7 1.1M6.8 12.2c3.2-.9 6.8-.6 9.7 1M7.4 15.1c2.5-.7 5.2-.5 7.4.8" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round"/></symbol>
+      <symbol id="s-auto" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="rgba(255,255,255,.16)"/><path d="m12 5 1.6 4.4L18 11l-4.4 1.6L12 17l-1.6-4.4L6 11l4.4-1.6z" fill="#fff"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- background -->
+  <div id="bg"><img id="bg-art" alt="" /><i class="blob b1"></i><i class="blob b2"></i><i class="blob b3"></i></div>
+  <div id="shade"></div>
+  <div id="glow-top"></div>
+  <div id="glow-bottom"></div>
+  <div id="glow"></div>
+  <canvas id="trails"></canvas>
+
+  <!-- title bar -->
+  <header id="titlebar">
+    <div class="brand"><span class="logo"></span>Pulse</div>
+    <div id="source-chip" class="chip hidden"><span class="dot"></span><span id="source-name"></span></div>
+    <div class="spacer"></div>
+    <div class="winbtns">
+      <button data-win="minimize" title="Minimize"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button data-win="maximize" title="Maximize"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7"/></svg></button>
+      <button data-win="close" class="close" title="Close"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+    </div>
+  </header>
+
+  <!-- left: continue playing -->
+  <aside id="history">
+    <div class="h-head">
+      <svg class="ic"><use href="#i-history"/></svg>
+      <img id="h-cover" alt="" hidden />
+      <div><div class="h-title">Continue Playing</div><div class="h-sub" id="h-sub">Recently played</div></div>
+    </div>
+    <ul id="history-list"></ul>
+    <div id="history-empty" class="muted">Songs you play show up here.</div>
+  </aside>
+
+  <!-- centre -->
+  <section id="stage">
+    <div id="clock">
+      <div id="date"></div>
+      <div id="time"></div>
+      <div id="hero"><div id="hero-title"></div><div id="hero-artist"></div></div>
+    </div>
+    <div id="center">
+      <div id="lyrics-big">
+        <div id="lyr-wall" class="lyr-wall"></div>
+        <div class="ly prev"></div>
+        <div class="ly cur"></div>
+        <div class="ly next"></div>
+      </div>
+      <div id="carousel">
+        <div id="cards"></div>
+        <div id="dots"></div>
+      </div>
+    </div>
+    <div id="lyrics-status" class="muted"></div>
+  </section>
+
+  <!-- the service's own page is placed over this box -->
+  <div id="service-host" class="hidden"><div class="loading muted">Loading…</div></div>
+
+  <!-- round buttons above the bar -->
+  <div id="fab">
+    <button id="search-btn" class="round" title="Search (Ctrl+K)"><svg><use href="#i-search"/></svg></button>
+    <button id="page-btn" class="round" title="Open the service's page (sign in, playlists, library)"><svg><use href="#i-window"/></svg></button>
+    <button id="full-btn" class="round" title="Full screen (F11)"><svg><use href="#i-expand"/></svg></button>
+  </div>
+
+  <!-- bottom: pill player -->
+  <footer id="bar">
+    <button id="src-btn" class="src-btn" title="Where songs play"><svg><use id="src-icon" href="#s-ytmusic"/></svg><svg class="chev"><use href="#i-chev"/></svg></button>
+    <div id="controls">
+      <button data-cmd="shuffle" id="shuffle-btn" class="ctl small" title="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
+      <button data-cmd="prev" class="ctl" title="Previous (Ctrl+←)"><svg><use href="#i-prev"/></svg></button>
+      <button data-cmd="toggle" id="playbtn" class="ctl big" title="Play / pause (Space)">
+        <svg id="icon-play"><use href="#i-play"/></svg>
+        <svg id="icon-pause"><use href="#i-pause"/></svg>
+      </button>
+      <button data-cmd="next" class="ctl" title="Next (Ctrl+→)"><svg><use href="#i-next"/></svg></button>
+      <button data-cmd="repeat" id="repeat-btn" class="ctl small" title="Repeat"><svg><use id="repeat-icon" href="#i-repeat"/></svg></button>
+    </div>
+    <div class="sep"></div>
+    <div id="np">
+      <img id="bar-art" alt="" />
+      <div class="np-meta">
+        <div id="bar-title">Nothing playing</div>
+        <div id="bar-artist">Search a song or play one in any app</div>
+        <div id="timeline"><span id="t-pos">0:00</span><div id="progress"><div id="bar-fill"></div></div><span id="t-dur">0:00</span></div>
+      </div>
+      <button data-cmd="like" id="like-btn" class="ctl small" title="Save to your Liked Music"><svg><use id="like-icon" href="#i-heart"/></svg></button>
+      <button id="addpl-btn" class="ctl small" title="Add to a playlist"><svg><use href="#i-addpl"/></svg></button>
+    </div>
+    <div class="sep"></div>
+    <div id="bar-right">
+      <div id="viz"><i></i><i></i><i></i><i></i><i></i></div>
+      <div id="vol">
+        <button id="vol-btn" class="ctl small on" title="Mute (scroll to change volume, Ctrl+↑/↓)"><svg><use id="vol-icon" href="#i-vol"/></svg></button>
+        <input id="vol-range" type="range" min="0" max="100" value="100" title="Volume" />
+      </div>
+      <button id="queue-btn" class="ctl small" title="Up next (Q)"><svg><use href="#i-list"/></svg></button>
+      <button id="lyrics-btn" class="ctl small on" title="Big lyrics on / off"><svg><use href="#i-lyrics"/></svg></button>
+      <div id="settings-wrap">
+        <button id="settings-btn" class="ctl small" title="Settings"><svg><use href="#i-settings"/></svg></button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- up next -->
+  <aside id="queue" class="glass hidden">
+    <div class="q-head"><div><div class="q-title">Up Next</div><div class="q-sub" id="q-sub"></div></div>
+      <button class="ctl small" id="queue-close" title="Close"><svg><use href="#i-close"/></svg></button></div>
+    <ul id="queue-list"></ul>
+    <div id="queue-empty" class="muted">The queue shows here when a song plays on YouTube Music.</div>
+  </aside>
+
+  <!-- source menu -->
+  <div id="src-menu" class="glass menu hidden">
+    <div class="menu-head">Play songs on</div>
+    <button data-src="ytmusic"><svg class="sv"><use href="#s-ytmusic"/></svg><span>YouTube Music<small>Plays inside Pulse</small></span><svg class="ck"><use href="#i-check"/></svg></button>
+    <button data-src="soundcloud"><svg class="sv"><use href="#s-soundcloud"/></svg><span>SoundCloud<small>Plays inside Pulse</small></span><svg class="ck"><use href="#i-check"/></svg></button>
+    <button data-src="spotify"><svg class="sv"><use href="#s-spotify"/></svg><span>Spotify<small>Opens in the Spotify app</small></span><svg class="ck"><use href="#i-check"/></svg></button>
+    <div class="menu-foot"><svg class="sv"><use href="#s-auto"/></svg><span>Apple Music, Amazon Music and other apps are followed automatically.</span></div>
+  </div>
+
+  <!-- settings -->
+  <div id="settings" class="glass menu hidden">
+    <div class="menu-head">Settings</div>
+    <label class="row"><input type="checkbox" id="opt-showcase" /> Showcase layout (tall clock, floating controls)</label>
+    <label class="row"><input type="checkbox" id="opt-trails" /> Glow around the border</label>
+    <label class="row"><input type="checkbox" id="opt-videobg" /> Show the music video behind Pulse <kbd>V</kbd></label>
+    <label class="row"><input type="checkbox" id="opt-bestq" /> Best video quality (up to 4K) <span class="muted small" id="opt-quality"></span></label>
+    <label class="row"><input type="checkbox" id="opt-videos" /> Also show regular videos from my browser</label>
+    <label class="row"><input type="checkbox" id="opt-login" /> Start Pulse when Windows starts</label>
+    <div class="menu-sub">Lyrics</div>
+    <button class="menu-btn ls-open" id="opt-lstyle">Lyric style <b id="opt-lstyle-name">Poster</b><span class="muted small">Change ›</span></button>
+    <div class="menu-sub">Screen glow</div>
+    <label class="row"><input type="checkbox" id="opt-edge" /> Glow around my screen edges</label>
+    <div class="seg" id="opt-edgepos">
+      <button data-v="all">All edges</button><button data-v="bottom">Bottom</button><button data-v="top">Top</button><button data-v="corners">Corners</button>
+    </div>
+    <div id="opt-displays"></div>
+    <div class="menu-sub">Premium / no ads</div>
+    <div class="signin">
+      <button class="menu-btn" data-signin="ytmusic"><svg class="sv"><use href="#s-ytmusic"/></svg>Sign in to YouTube Music</button>
+      <button class="menu-btn" data-signin="soundcloud"><svg class="sv"><use href="#s-soundcloud"/></svg>Sign in to SoundCloud</button>
+    </div>
+    <div class="muted small hint">Sign in once with your Premium or Go+ account and the ads stop. Spotify Premium works through the Spotify app.</div>
+    <button id="opt-clear" class="menu-btn">Clear Continue Playing</button>
+    <div class="upd-row"><span class="muted small" id="opt-version"></span><button class="menu-btn" id="opt-update">Check for updates</button></div>
+  </div>
+
+  <!-- lyric style picker -->
+  <div id="ls-picker" class="glass menu hidden">
+    <div class="menu-head">Lyric style <span class="muted small">· right-click the lyrics button to open this</span></div>
+    <div id="ls-grid"></div>
+  </div>
+
+  <!-- add to playlist -->
+  <div id="pl-menu" class="glass menu hidden">
+    <div class="menu-head">Add to playlist</div>
+    <div id="pl-song" class="muted small"></div>
+    <ul id="pl-list"></ul>
+  </div>
+
+  <!-- search -->
+  <div id="search-backdrop" class="hidden"></div>
+  <section id="search-panel" class="hidden">
+    <div id="search-card" class="glass">
+      <div id="search-body">
+        <div id="search-skel" class="hidden"></div>
+        <div id="search-results"></div>
+        <div id="search-msg" class="muted hidden"></div>
+      </div>
+      <div id="page-view" class="hidden">
+        <div class="pv-top">
+          <button class="ctl small" id="pv-back" title="Back"><svg><use href="#i-back"/></svg></button>
+          <button class="ctl small" id="pv-close" title="Close"><svg><use href="#i-close"/></svg></button>
+        </div>
+        <div class="pv-grid">
+          <div class="pv-side">
+            <div id="pv-art"></div>
+            <div id="pv-name"></div>
+            <div id="pv-meta" class="muted"></div>
+            <div id="pv-desc" class="muted"></div>
+            <div class="pv-actions">
+              <button id="pv-play" class="pill white"><svg><use href="#i-play"/></svg>Play</button>
+              <button id="pv-shuffle" class="pill"><svg><use href="#i-shuffle"/></svg>Shuffle</button>
+            </div>
+          </div>
+          <div class="pv-main">
+            <div class="sec-title" id="pv-songs-head">Top Songs</div>
+            <ul id="pv-songs" class="rows"></ul>
+            <div id="pv-more"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <label id="search-wrap" class="glass">
+      <svg><use href="#i-search"/></svg>
+      <input id="search" type="text" placeholder="Search YouTube Music" spellcheck="false" autocomplete="off" />
+      <span id="search-spin"></span>
+      <button id="search-clear" class="hidden" title="Clear"><svg><use href="#i-close"/></svg></button>
+    </label>
+  </section>
+
+  <div id="toast" class="hidden"></div>
+
+  <canvas id="sampler" width="24" height="24" hidden></canvas>
+  <script src="trails.js"></script>
+  <script src="app.js"></script>
+  <script src="search.js"></script>
+</body>
+</html>

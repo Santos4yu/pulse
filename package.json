@@ -1,0 +1,20 @@
+{
+  "name": "pulse",
+  "version": "0.9.3",
+  "description": "Pulse: a music player with beat lights and synced lyrics for YouTube Music, SoundCloud, Spotify and more",
+  "author": "Pulse",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "node scripts/build.js",
+    "release": "node scripts/build.js --publish"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}
