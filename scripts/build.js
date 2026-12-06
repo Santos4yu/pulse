@@ -30,6 +30,14 @@ async function main() {
     if (t.status !== 0 || !t.stdout.trim()) { console.error('Sign in to GitHub first:  gh auth login'); process.exit(1); }
     process.env.GH_TOKEN = t.stdout.trim();
   }
+  if (PUBLISH) {
+    // GitHub releases hang off a version tag: commit-free check, then tag and push it
+    const tag = `v${pkg.version}`;
+    const git = (...a) => spawnSync('git', a, { encoding: 'utf8', cwd: ROOT });
+    if (git('status', '--porcelain').stdout.trim()) { console.error('Commit your changes before releasing.'); process.exit(1); }
+    if (!git('tag', '--list', tag).stdout.trim()) run('git', ['tag', tag]);
+    run('git', ['push', 'origin', 'HEAD', tag]);
+  }
   if (!fs.existsSync(PY)) {
     console.log('Setting up Python environment…');
     run('python', ['-m', 'venv', path.join(WORK, 'venv')]);
