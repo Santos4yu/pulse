@@ -182,7 +182,7 @@
       }
     }
     function sparkle(dt, alpha) {
-      const want = only ? 10 : 34 + Math.round(30 * lvl);
+      const want = only ? 6 : 14 + Math.round(14 * lvl);
       if (sparks.length < want && Math.random() < 0.5 + lvl) {
         const p = pts[(Math.random() * N) | 0];
         const cx = w / 2, cy = h / 2, dx = cx - p.x, dy = cy - p.y, d = Math.hypot(dx, dy) || 1;
@@ -220,7 +220,7 @@
       cruisers.forEach((c) => { c.u += speed * dt; c.len += ((0.2 + 0.1 * lvl) - c.len) * Math.min(1, dt * 3); });
       ctx.globalCompositeOperation = 'lighter';
       halo(fade * (0.75 + 0.35 * lvl));
-      sparkle(dt, fade * (0.6 + 0.4 * lvl));
+      sparkle(dt, fade * (0.4 + 0.3 * lvl));
       ctx.globalCompositeOperation = 'source-over';
     }
 

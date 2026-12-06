@@ -8,6 +8,12 @@ const { makeIconPng } = require('./icon');
 // port, so it never clashes with the installed Pulse.
 const DEV = !app.isPackaged;
 const PORT = DEV ? 8775 : 8765;
+// test snapshots: keep drawing even when other windows cover this one
+if (DEV && process.env.PULSE_SNAPSHOT) {
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+}
 if (DEV) {
   app.setName('Pulse Dev');
   app.setPath('userData', path.join(app.getPath('appData'), 'Pulse Dev'));
@@ -489,12 +495,11 @@ function getView(id) {
 }
 
 // Put every service view where it belongs (hidden / behind / on top).
-// Pulse is laid out for about 1280x800; bigger windows zoom the whole screen
-// up evenly so every layout keeps its proportions instead of leaving gaps.
-function fitZoom(full) {
+// The screen is never zoomed: bigger windows keep everything the same size
+// (1.0.5 zoomed up; this puts anyone who had that back to normal).
+function fitZoom() {
   if (!ui || ui.webContents.isDestroyed()) return;
-  const k = Math.max(1, Math.min(2, Math.min(full.width / 1280, full.height / 800)));
-  if (Math.abs(ui.webContents.getZoomFactor() - k) > 0.005) ui.webContents.setZoomFactor(k);
+  if (ui.webContents.getZoomFactor() !== 1) ui.webContents.setZoomFactor(1);
 }
 function applyLayout() {
   if (!win || win.isDestroyed()) return;
@@ -978,12 +983,15 @@ function createWindow() {
       try {
         const { width, height } = win.getContentBounds();
         const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width, height } });
-        const mine = sources.find((s) => s.id === win.getMediaSourceId()) || sources.find((s) => s.name === 'Pulse');
+        // match by id only: matching by name can pick up another Pulse window (the installed copy)
+        const mine = sources.find((s) => s.id === win.getMediaSourceId());
         const img = mine ? mine.thumbnail : await ui.webContents.capturePage();
         fs.writeFileSync(process.env.PULSE_SNAPSHOT, img.toPNG());
         const glow = [...edges.values()][0];
         const gs = glow && sources.find((s) => s.id === glow.getMediaSourceId());
         if (gs) fs.writeFileSync(process.env.PULSE_SNAPSHOT.replace(/\.png$/, '-glow.png'), gs.thumbnail.toPNG());
+        // the screen layer on its own, straight from the renderer (never stale)
+        fs.writeFileSync(process.env.PULSE_SNAPSHOT.replace(/\.png$/, '-ui.png'), (await ui.webContents.capturePage()).toPNG());
         console.log(`[pulse] snapshot saved (${mine ? 'whole window' : 'screen layer only'})`);
       } catch (e) { console.log('[pulse] snapshot failed', e.message); }
     }, Number(process.env.PULSE_SNAPSHOT_DELAY) || 7000);

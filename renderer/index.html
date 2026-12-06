@@ -151,18 +151,19 @@
         <div id="timeline"><span id="t-pos">0:00</span><div id="progress"><div id="bar-fill"></div></div><span id="t-dur">0:00</span></div>
       </div>
       <button data-cmd="like" id="like-btn" class="ctl small" title="Save to your Liked Music"><svg><use id="like-icon" href="#i-heart"/></svg></button>
-      <button id="addpl-btn" class="ctl small" title="Add to a playlist"><svg><use href="#i-addpl"/></svg></button>
+      <button id="addpl-btn" class="ctl small sec" title="Add to a playlist"><svg><use href="#i-addpl"/></svg></button>
     </div>
     <div class="sep"></div>
     <div id="bar-right">
       <div id="viz"><i></i><i></i><i></i><i></i><i></i></div>
-      <div id="vol">
+      <div id="vol" class="sec">
         <button id="vol-btn" class="ctl small on" title="Mute (scroll to change volume, Ctrl+↑/↓)"><svg><use id="vol-icon" href="#i-vol"/></svg></button>
         <input id="vol-range" type="range" min="0" max="100" value="100" title="Volume" />
       </div>
-      <button id="queue-btn" class="ctl small" title="Up next (Q)"><svg><use href="#i-list"/></svg></button>
-      <button id="lyrics-btn" class="ctl small on" title="Big lyrics on / off"><svg><use href="#i-lyrics"/></svg></button>
-      <div id="settings-wrap">
+      <button id="queue-btn" class="ctl small sec" title="Up next (Q)"><svg><use href="#i-list"/></svg></button>
+      <button id="lyrics-btn" class="ctl small on sec" title="Big lyrics on / off"><svg><use href="#i-lyrics"/></svg></button>
+      <button id="more-hint" class="ctl small" tabindex="-1" aria-hidden="true" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button>
+      <div id="settings-wrap" class="sec">
         <button id="settings-btn" class="ctl small" title="Settings"><svg><use href="#i-settings"/></svg></button>
       </div>
     </div>

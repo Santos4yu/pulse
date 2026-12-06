@@ -1,5 +1,5 @@
 /* Pulse – clear glass theme */
-:root {
+:root { --vw: min(1vw, 12.8px); --vh: min(1vh, 8px);
   --c: 255, 138, 61;          /* accent, taken from the album art */
   --lvl: 0;                   /* 0..1, driven by the beat */
   --text: #f6f6f8;
@@ -183,7 +183,7 @@ body:not(.playing) .eq i { animation-play-state: paused; }
   font-family: var(--display);
   font-stretch: 75%;          /* Bahnschrift's condensed width */
   font-weight: 300;
-  font-size: clamp(120px, 23vh, 250px);
+  font-size: clamp(120px, calc(23 * var(--vh)), 250px);
   line-height: .9; letter-spacing: -0.02em;
   transform: scaleX(.78);     /* extra-tall, narrow digits */
   color: rgba(var(--c), .92);
@@ -202,7 +202,7 @@ body:not(.playing) .eq i { animation-play-state: paused; }
 body.show-lyrics #lyrics-big { opacity: 1; }
 .ly { max-width: 100%; }
 .ly.prev, .ly.next {
-  font-size: clamp(16px, 1.8vw, 24px); font-weight: 700; color: rgba(255,255,255,.34); margin: 8px 0;
+  font-size: clamp(16px, calc(1.8 * var(--vw)), 24px); font-weight: 700; color: rgba(255,255,255,.34); margin: 8px 0;
   text-shadow: 0 2px 14px rgba(0,0,0,.5);
 }
 #lyrics-big.step .ly.prev { animation: slideUp .5s cubic-bezier(.2,.8,.2,1); }
@@ -211,7 +211,7 @@ body.show-lyrics #lyrics-big { opacity: 1; }
 @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .ly.cur {
   font-family: var(--display); font-stretch: 85%;
-  font-size: clamp(40px, 5.6vw, 84px); font-weight: 700; line-height: 1.02; letter-spacing: -0.01em;
+  font-size: clamp(40px, calc(5.6 * var(--vw)), 84px); font-weight: 700; line-height: 1.02; letter-spacing: -0.01em;
   text-transform: uppercase;
   filter: drop-shadow(0 4px 18px rgba(0,0,0,.55));
 }
@@ -580,13 +580,13 @@ body.queue-open .card.pr2 { opacity: 0; }
 /* Cinema: elegant serif subtitles that fade in */
 .lstyle-cinema .ly.cur {
   font-family: "Georgia", "Times New Roman", serif; font-style: italic; font-stretch: normal;
-  text-transform: none; font-weight: 400; letter-spacing: .01em; font-size: clamp(34px, 4.4vw, 64px);
+  text-transform: none; font-weight: 400; letter-spacing: .01em; font-size: clamp(34px, calc(4.4 * var(--vw)), 64px);
 }
 .lstyle-cinema .ly.cur span { --k: 1 !important; animation: cineIn 1.1s ease both; }
 @keyframes cineIn { from { opacity: 0; letter-spacing: .12em; filter: blur(6px); } to { opacity: 1; } }
 .lstyle-cinema .ly.prev, .lstyle-cinema .ly.next { font-family: "Georgia", serif; font-style: italic; font-weight: 400; }
 /* Typewriter: words appear as they're sung */
-.lstyle-type .ly.cur { font-family: "Cascadia Mono", "Consolas", monospace; font-stretch: normal; text-transform: none; font-weight: 600; font-size: clamp(30px, 3.8vw, 56px); }
+.lstyle-type .ly.cur { font-family: "Cascadia Mono", "Consolas", monospace; font-stretch: normal; text-transform: none; font-weight: 600; font-size: clamp(30px, calc(3.8 * var(--vw)), 56px); }
 .lstyle-type .ly.cur span { background: none; color: #fff; -webkit-background-clip: border-box; background-clip: border-box; animation: none; opacity: calc(var(--k) * 30); }
 .lstyle-type .ly.cur::after { content: "▍"; color: rgb(var(--c)); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -619,7 +619,7 @@ body.lp .ly.cur {
 body.lp .ly.cur[data-align="left"] { align-items: flex-start; translate: -14vw 0; }
 body.lp .ly.cur[data-align="right"] { align-items: flex-end; translate: 14vw 0; }
 .lyr .row {
-  font-size: calc(clamp(40px, 6vw, 104px) * var(--s, 1) * var(--fit, 1));
+  font-size: calc(clamp(40px, calc(6 * var(--vw)), 104px) * var(--s, 1) * var(--fit, 1));
   line-height: .98; white-space: nowrap; rotate: var(--rot, 0deg);
 }
 .lyr .w { display: inline-block; margin: 0 .1em; opacity: 0; }
@@ -650,7 +650,7 @@ body.lp .ly.cur[data-align="right"] { align-items: flex-end; translate: 14vw 0; 
 .look-impact-w   { font-family: Impact, "Arial Black", sans-serif; text-transform: uppercase; color: #fff; }
 .look-impact-out { font-family: Impact, "Arial Black", sans-serif; text-transform: uppercase; color: transparent; -webkit-text-stroke: .03em #fff; }
 .lyr.lstyle-block .row { line-height: .9; }
-.lyr.lstyle-block .row { font-size: calc(clamp(44px, 7vw, 120px) * min(var(--s, 1), 1.25) * var(--fit, 1)); }
+.lyr.lstyle-block .row { font-size: calc(clamp(44px, calc(7 * var(--vw)), 120px) * min(var(--s, 1), 1.25) * var(--fit, 1)); }
 
 /* the line that just finished flies away */
 #lyrics-big .ly.ghost {
@@ -681,7 +681,7 @@ body.lp #lyrics-big { position: absolute; }
 body.sc { --bar-w: min(720px, 88vw); }
 body.sc #clock { margin-top: 1.5vh; }
 body.sc #time {
-  font-size: clamp(150px, 33vh, 380px); font-weight: 200; line-height: .84;
+  font-size: clamp(150px, calc(33 * var(--vh)), 380px); font-weight: 200; line-height: .84;
   transform: scaleX(.6);
   color: rgba(var(--c), .14);
   -webkit-text-stroke: 2.5px rgba(var(--c), .95);
@@ -689,7 +689,7 @@ body.sc #time {
   transition: color .8s, -webkit-text-stroke-color .8s;
 }
 body.sc #hero { display: block; position: relative; margin-top: -3.4vh; text-shadow: 0 2px 16px rgba(0,0,0,.75); }
-body.sc #hero-title { font-size: clamp(18px, 1.55vw, 26px); font-weight: 750; letter-spacing: -.01em; max-width: 60vw; margin: 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.sc #hero-title { font-size: clamp(18px, calc(1.55 * var(--vw)), 26px); font-weight: 750; letter-spacing: -.01em; max-width: 60vw; margin: 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.sc #hero-artist { font-size: 13px; color: rgba(255,255,255,.78); margin-top: 3px; }
 body.sc.switching #hero-title, body.sc.switching #hero-artist { animation: rise .45s cubic-bezier(.2,.8,.2,1); }
 
@@ -892,7 +892,7 @@ body.sc #addpl-btn { grid-area: left; justify-self: end; margin-right: 40px; col
 .lyr-wall { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
   pointer-events: none; overflow: hidden; z-index: -1; }
 .lyr-wall div { font-family: "Bahnschrift", sans-serif; font-stretch: 75%; font-weight: 700; text-transform: uppercase;
-  font-size: clamp(60px, 9vw, 170px); line-height: .9; max-width: 96%; text-align: center;
+  font-size: clamp(60px, calc(9 * var(--vw)), 170px); line-height: .9; max-width: 96%; text-align: center;
   color: transparent; -webkit-text-stroke: 1.5px rgba(var(--l1), calc(.42 - var(--age) * .1));
   filter: blur(calc(var(--age) * 1.5px)); transform: translateY(calc(var(--age) * -8px)) scale(calc(1 - var(--age) * .05));
   animation: wallIn 1.2s ease both; }
@@ -1063,10 +1063,10 @@ body.sc #addpl-btn { grid-area: left; justify-self: end; margin-right: 40px; col
    lines before and after soft and out of focus */
 .lstyle-line #lyrics-big, #lyrics-big.lstyle-line { align-items: flex-start; text-align: left; padding: 0 16vw 0 22vw; }
 .lstyle-line .ly.cur { font-family: var(--ui); font-weight: 800; text-transform: none; letter-spacing: -.02em; font-stretch: normal;
-  font-size: clamp(36px, 4.4vw, 68px); line-height: 1.12; }
+  font-size: clamp(36px, calc(4.4 * var(--vw)), 68px); line-height: 1.12; }
 .lstyle-line .ly.cur span { background: linear-gradient(90deg, #fff calc(var(--k) * 100% - 12%), rgba(255,255,255,.32) calc(var(--k) * 100% + 12%));
   -webkit-background-clip: text; background-clip: text; }
-.lstyle-line .ly.prev, .lstyle-line .ly.next { font-weight: 800; font-size: clamp(22px, 2.4vw, 36px); filter: blur(1.6px); color: rgba(255,255,255,.3); }
+.lstyle-line .ly.prev, .lstyle-line .ly.next { font-weight: 800; font-size: clamp(22px, calc(2.4 * var(--vw)), 36px); filter: blur(1.6px); color: rgba(255,255,255,.3); }
 
 /* =============================================== premium glass (v0.9) */
 /* One material everywhere, like a desktop OS: thick frosted glass that picks
@@ -1410,7 +1410,7 @@ body.theme-crystal .card .art { box-shadow: 0 16px 40px rgba(0,0,0,.55); }
 .lyr .ly .row.look-paper .i { display: inline-block; color: #141414; background: #f2efe6; padding: .02em .28em .06em;
   box-shadow: 0 .06em .2em rgba(0,0,0,.45);
   clip-path: polygon(0% 6%, 6% 0%, 14% 5%, 22% 0%, 31% 4%, 40% 0%, 49% 5%, 58% 0%, 67% 4%, 76% 0%, 85% 5%, 94% 0%, 100% 7%, 98% 30%, 100% 52%, 97% 74%, 100% 95%, 92% 100%, 83% 95%, 74% 100%, 65% 96%, 56% 100%, 47% 95%, 38% 100%, 29% 96%, 20% 100%, 11% 95%, 3% 100%, 0% 92%, 2% 70%, 0% 48%, 2% 26%); }
-.lyr.lstyle-cutout .row { font-size: calc(clamp(30px, 4.2vw, 72px) * var(--s, 1) * var(--fit, 1)); line-height: 1.25; }
+.lyr.lstyle-cutout .row { font-size: calc(clamp(30px, calc(4.2 * var(--vw)), 72px) * var(--s, 1) * var(--fit, 1)); line-height: 1.25; }
 .lyr.lstyle-cutout .w { margin: 0 .14em; }
 .lyr.lstyle-cutout .w:nth-child(3n+1) .i { rotate: -2.5deg; } .lyr.lstyle-cutout .w:nth-child(3n+2) .i { rotate: 1.8deg; } .lyr.lstyle-cutout .w:nth-child(3n) .i { rotate: -.8deg; }
 .lyr .w.hit.a-slap { animation-name: pSlap; animation-duration: .35s; animation-timing-function: cubic-bezier(.3,1.4,.5,1); }
@@ -1431,7 +1431,7 @@ body.theme-crystal .card .art { box-shadow: 0 16px 40px rgba(0,0,0,.55); }
 /* Wide: extended heavy caps, last line in yellow */
 .look-wide { font-family: "PX Montserrat", var(--ui); font-weight: 900; text-transform: uppercase; letter-spacing: .01em; color: #fff;
   text-shadow: 0 0 .3em rgba(255,255,255,.35); }
-.lyr.lstyle-wide .row { font-size: calc(clamp(34px, 4.6vw, 84px) * min(var(--s, 1), 1.15) * var(--fit, 1)); line-height: .98; }
+.lyr.lstyle-wide .row { font-size: calc(clamp(34px, calc(4.6 * var(--vw)), 84px) * min(var(--s, 1), 1.15) * var(--fit, 1)); line-height: .98; }
 .lyr.lstyle-wide .ly .row:last-child .i { color: #ffe81a; text-shadow: 0 0 .35em rgba(255,232,26,.45); }
 
 /* Couture: tall condensed fashion serif, softly glowing */
@@ -1478,7 +1478,7 @@ body.theme-crystal .card .art { box-shadow: 0 16px 40px rgba(0,0,0,.55); }
 /* Mono: blocky orange caps that flicker on, doubled like a bad print */
 .look-mono { font-family: "PX RubikMono", "Arial Black", sans-serif; text-transform: uppercase; color: #ff6b2c; letter-spacing: -.02em;
   text-shadow: 0 .09em 0 rgba(255,107,44,.35), 0 -.09em 0 rgba(255,107,44,.25), 0 0 .5em rgba(255,90,20,.55); }
-.lyr.lstyle-mono .row { font-size: calc(clamp(28px, 3.6vw, 66px) * min(var(--s, 1), 1.2) * var(--fit, 1)); }
+.lyr.lstyle-mono .row { font-size: calc(clamp(28px, calc(3.6 * var(--vw)), 66px) * min(var(--s, 1), 1.2) * var(--fit, 1)); }
 
 /* particles behind some styles */
 #lyr-fx { position: absolute; inset: -8% -4%; pointer-events: none; overflow: hidden; display: none; }
@@ -1584,7 +1584,7 @@ body.theme-float #np-card { transition: opacity .4s; }
 /* Pocket: just the picture, a big clock and one small square card */
 body.theme-pocket #history, body.theme-pocket #carousel, body.theme-pocket.sc #hero { display: none; }
 body.theme-pocket #clock { position: fixed; right: 4.5vw; bottom: 390px; text-align: right; margin: 0; }
-body.theme-pocket.sc #time { font-size: clamp(90px, 14vh, 170px); }
+body.theme-pocket.sc #time { font-size: clamp(90px, calc(14 * var(--vh)), 170px); }
 body.theme-pocket #np-card { display: block; right: 4vw; bottom: 110px; width: 270px; height: 270px; border-radius: 26px;
   box-shadow: inset 0 0 0 1px rgba(255,255,255,.18), 0 30px 70px rgba(0,0,0,.55); background: #111; }
 body.theme-pocket .npc-art { inset: 0; filter: saturate(1.1); }
@@ -1602,10 +1602,85 @@ body.theme-pocket.show-lyrics.has-lc #lyrics-big { left: 4vw; right: 34vw; }
 /* ------------------------------------------- sizes that follow the window (v1.0.5) */
 /* --hr: where the Crystal list ends (just left of the cover row); --hw: its width */
 :root { --hr: calc(50vw - min(470px, 50vw - 300px)); --hw: clamp(200px, calc(var(--hr) - 24px), 310px);
-  --lcw: clamp(170px, 22vh, 260px); }
+  --lcw: clamp(170px, calc(22 * var(--vh)), 260px); }
 /* lyrics view: the cover card and the lyrics always start right of the list */
-body.theme-crystal #lyr-cover { left: max(31%, calc(var(--hr) + 44px + var(--lcw) / 2)); width: var(--lcw); }
-body.theme-crystal.show-lyrics.has-lc #lyrics-big { left: max(45%, calc(var(--hr) + 88px + var(--lcw))); }
+/* placed from the middle of the window, so a bigger window only adds room around it */
+#lyr-cover { left: calc(var(--hr) + 44px + var(--lcw) / 2); }
+body.show-lyrics.has-lc #lyrics-big { left: calc(var(--hr) + 88px + var(--lcw)); right: max(4vw, calc(50vw - 600px)); }
 #lyr-cover { width: var(--lcw); }
 /* Stage: the round buttons sit in the top corner of the now-playing card */
 body.theme-stage.sc #fab { z-index: 31; bottom: auto; top: calc(50% - 106px); right: calc(100vw - var(--colx) - var(--col) + 14px); }
+
+/* ===================================================== cleaner (v1.0.6) */
+/* Frosted's list sits beside the covers too, instead of against the window edge */
+body.theme-frosted #history, body.theme-frosted.sc #history { left: max(16px, calc(var(--hr) - 258px)); }
+body.theme-float.show-lyrics.has-lc #lyrics-big { left: max(6vw, calc(50vw - 420px)); right: max(6vw, calc(50vw - 420px)); }
+@media (max-width: 1000px) { #lyr-cover { left: calc(var(--hr) + 30px + var(--lcw) / 2); } body.show-lyrics.has-lc #lyrics-big { left: calc(var(--hr) + 60px + var(--lcw)); } }
+
+/* idle: after a few seconds without the mouse, only the picture, clock and lyrics stay */
+#bar, #fab, #history, #titlebar, #cursor { transition: opacity .6s ease; }
+body.idle #bar, body.idle #fab, body.idle #history, body.idle #titlebar, body.idle #cursor { opacity: 0 !important; pointer-events: none; }
+body.idle, body.idle * { cursor: none !important; }
+
+/* the song's name once: under the clock (or under the cover card while lyrics show) */
+body.sc #bar-title, body.sc #bar-artist { display: none; }
+body.sc #timeline { margin-top: 0; }
+body.theme-float .lc-t, body.theme-float .lc-a { display: none; }
+
+/* a lighter bar: the extras come up when you point at it */
+body.sc #bar-right { position: relative; }
+body.sc #bar .sec { opacity: 0; pointer-events: none; transition: opacity .25s; }
+body.sc #bar:hover .sec, body.sc #bar:focus-within .sec,
+body.sc:has(#settings:not(.hidden), #queue:not(.hidden), #ls-picker:not(.hidden)) #bar .sec { opacity: 1; pointer-events: auto; }
+#more-hint { display: none; }
+body.sc #more-hint { display: grid; position: absolute; right: 0; top: 50%; translate: 0 -50%; opacity: .7; transition: opacity .25s; pointer-events: none; }
+body.sc #bar:hover #more-hint, body.sc #bar:focus-within #more-hint,
+body.sc:has(#settings:not(.hidden), #queue:not(.hidden), #ls-picker:not(.hidden)) #more-hint { opacity: 0; }
+
+/* round buttons up in the corner by the window buttons; no dots under the covers */
+body.sc #fab, body.theme-deck.sc #fab, body.theme-stage.sc #fab, body.theme-pocket.sc #fab {
+  top: 6px !important; bottom: auto !important; right: 148px !important; left: auto !important; z-index: 71; gap: 6px; -webkit-app-region: no-drag; }
+body.sc #fab .round, body.theme-crystal.sc #fab .round { width: 28px; height: 28px; }
+body.sc #fab .round svg, body.theme-crystal.sc #fab .round svg { width: 14px; height: 14px; }
+body.theme-pocket.sc #fab { opacity: 1; }
+body.sc #dots { display: none; }
+/* the title bar's name, source pill and window buttons show when you go to the top */
+body.sc #titlebar > * { opacity: 0; transition: opacity .3s; }
+body.sc.top-near #titlebar > *, body.sc.page-open #titlebar > *, body.sc #titlebar > .winbtns:hover { opacity: 1; }
+
+/* a calmer clock: smaller, softer, and it steps back while lyrics show */
+body.sc #time { font-size: clamp(105px, calc(23 * var(--vh)), 266px); -webkit-text-stroke-width: 2px;
+  text-shadow: 0 0 calc(4px + 14px * var(--lvl)) rgba(var(--c), .32); }
+body.sc #hero { margin-top: -2.2vh; }
+#clock { transition: opacity .6s; }
+body.show-lyrics:not(.ly-gap) #clock { opacity: .38; }
+
+/* less glow */
+body.sc .card.p0 .art, body.theme-crystal .card.p0 .art { box-shadow: 0 18px 40px rgba(0,0,0,.5), 0 0 calc(6px + 16px * var(--lvl)) rgba(var(--c), .28); }
+.lc-card { box-shadow: -14px 24px 50px rgba(0,0,0,.45), 0 0 calc(8px + 20px * var(--lvl)) rgba(var(--c), .22); }
+body.theme-crystal #history-list li { text-shadow: 0 1px 6px rgba(0,0,0,.65); }
+body.theme-crystal #history-list li.current { box-shadow: inset 0 1px 0 rgba(255,255,255,.3), inset 0 0 0 1px rgba(var(--c), .85), 0 0 12px rgba(var(--c), .18); }
+body.sc #hero { text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+
+/* one set of shapes: covers 8px, rows 12px, panels and cards 20px, buttons round */
+body.sc .card, body.sc .card .art, .card.flow .art, #history-list .cv, #h-cover,
+body.theme-deck #history-list .cv, body.theme-stage #history-list .cv { border-radius: 8px; }
+.lc-card, .lc-art { border-radius: 12px; }
+#history-list li, #history-list li.current, body.theme-crystal #history-list li.current,
+body.theme-deck #history-list li.current, body.theme-stage #history-list li.current { border-radius: 12px; }
+#history, body.sc #history, body.theme-deck #history, body.theme-stage #history, body.theme-float #history,
+#np-card, body.theme-stage #np-card, body.theme-float #np-card, body.theme-pocket #np-card { border-radius: 20px; }
+body.theme-crystal #history, body.theme-crystal.sc #history { border-radius: 0; }
+/* one interface font (the bundled ones are for lyrics) */
+.npc-title, body.theme-float .npc-title, body.theme-pocket .npc-title { font-family: var(--ui); font-weight: 750; letter-spacing: -.015em; }
+/* the list lines up with the cover row */
+body.theme-crystal #history, body.theme-crystal.sc #history { top: var(--rowy, 50%); transform: translateY(-50%) perspective(1100px) rotateY(24deg); }
+body.theme-frosted #history, body.theme-frosted.sc #history { top: var(--rowy, 50%); transform: translateY(-50%) perspective(1700px) rotateY(14deg); }
+/* Deck and Stage: lyrics stop before the list on the right */
+body.theme-deck.show-lyrics.has-lc #lyrics-big, body.theme-stage.show-lyrics.has-lc #lyrics-big {
+  right: calc(max(3vw, 50vw - 640px) + min(340px, 30vw) + 30px); }
+
+/* a taller window (maximized / full screen) only adds room above and below:
+   the clock, covers and controls keep the spacing of an 800px-tall window */
+body.sc #stage { top: max(40px, calc(50vh - 360px)); bottom: max(150px, calc(50vh - 250px)); }
+body.sc:not(.theme-pocket) #bar { bottom: max(16px, calc(50vh - 384px)); }

@@ -389,7 +389,7 @@ function renderHistory() {
     else if (Math.abs(was - now) > 1) li.animate([{ translate: `0 ${was - now}px` }, { translate: '0 0' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' });
   });
   $('history-empty').classList.toggle('hidden', history.length > 0);
-  $('h-sub').textContent = shownTrack ? `Now: ${shownTrack.title}` : 'Recently played';
+  $('h-sub').textContent = history.length ? `Recently played · ${history.length}` : 'Recently played';
   // the playing song's cover sits next to the heading (the clock icon otherwise)
   const hc = $('h-cover'), art = shownTrack && !shownTrack.ad && shownTrack.art ? hiRes(shownTrack.art) : '';
   if (hc.dataset.src !== art) { hc.dataset.src = art; if (art) hc.src = art; }
@@ -1624,6 +1624,7 @@ function setLook(look) {
   npcOn = ['stage', 'float', 'pocket'].includes(look);
   localStorage.setItem('pulse.look', look);
   requestAnimationFrame(flowKick);   // the covers make room for the panel
+  alignSoon();
 }
 function currentLayout(name) {
   const sw = {};
@@ -1686,3 +1687,44 @@ $('lay-save').addEventListener('click', () => {
 $('lay-name').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('lay-save').click(); });
 setLook(localStorage.getItem('pulse.look') || 'crystal');
 renderLayouts();
+
+// ---------------------------------------------------------------- tidy
+// The list's middle lines up with the middle of the cover row.
+function alignRow() {
+  const r = $('cards').getBoundingClientRect();
+  if (r.height) document.documentElement.style.setProperty('--rowy', `${Math.round(r.top + r.height / 2)}px`);
+}
+// measured again once panels and covers have finished sliding into place
+var alignT;   // var: setLook runs before this line
+function alignSoon() {
+  (alignT || []).forEach(clearTimeout);
+  requestAnimationFrame(alignRow);
+  alignT = [150, 450, 900].map((ms) => setTimeout(alignRow, ms));
+}
+addEventListener('resize', alignSoon);
+document.fonts.ready.then(alignRow);
+setTimeout(alignRow, 600);
+
+// Idle: after 3 s without the mouse or keys, the controls, the list and the
+// round buttons fade away; any movement brings them back.
+let idleT = 0;
+function uiBusy() {
+  return !body.classList.contains('playing') || body.classList.contains('page-open') ||
+    document.querySelector('.menu:not(.hidden), #queue:not(.hidden), #search-panel:not(.hidden), #bar:hover, #history:hover, #fab:hover, #np-card:hover, #titlebar:hover') ||
+    (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName));
+}
+function wake() {
+  body.classList.remove('idle');
+  clearTimeout(idleT);
+  idleT = setTimeout(function check() {
+    if (uiBusy()) idleT = setTimeout(check, 1000);
+    else body.classList.add('idle');
+  }, 3000);
+}
+['pointermove', 'pointerdown', 'keydown', 'wheel'].forEach((ev) => addEventListener(ev, wake, { passive: true, capture: true }));
+wake();
+// The title bar's contents show when the mouse goes up to the top.
+addEventListener('pointermove', (e) => {
+  if (e.clientY < 64) body.classList.add('top-near');
+  else if (e.clientY > 120) body.classList.remove('top-near');
+}, { passive: true });
