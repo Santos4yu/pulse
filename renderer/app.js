@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const body = document.body;
 
+let npcOn = false;
 let lstyle = localStorage.getItem('pulse.lstyle') || 'poster';
 let previewTimer = null;
 const LYRIC_LEAD = 0.12;   // a line appears just before it is sung; its words wait for the singer
@@ -399,7 +400,16 @@ function renderHistory() {
   $('lc-t').textContent = shownTrack && !shownTrack.ad ? shownTrack.title : '';
   $('lc-a').textContent = shownTrack && !shownTrack.ad ? shownTrack.artist || '' : '';
   body.classList.toggle('has-lc', !!art);
+  const na = document.querySelector('#np-card .npc-art');
+  if (na.dataset.src !== art) { na.dataset.src = art; na.style.backgroundImage = art ? `url("${art}")` : ''; }
+  $('npc-title').textContent = shownTrack ? (shownTrack.ad ? 'Ad' : shownTrack.title) : 'Nothing playing';
+  $('npc-artist').textContent = shownTrack && !shownTrack.ad ? shownTrack.artist || '' : 'Search a song to start';
 }
+document.querySelectorAll('#np-card [data-npc]').forEach((b) => b.addEventListener('click', () => {
+  const v = b.dataset.npc;
+  if (v === 'like') { $('like-btn').click(); setTimeout(() => $('npc-like').setAttribute('href', $('like-icon').getAttribute('href')), 60); }
+  else { const t = document.querySelector(`#bar [data-cmd="${v}"]`); if (t) t.click(); }
+}));
 $('h-refresh').addEventListener('click', (e) => {
   const b = e.currentTarget;
   b.classList.remove('spin'); void b.offsetWidth; b.classList.add('spin');
@@ -415,13 +425,15 @@ $('h-refresh').addEventListener('click', (e) => {
 const FLOW_MAX = 11;
 const flowPos = (i) => (i === 0 ? 0 : i % 2 ? -(i + 1) / 2 : i / 2);
 const flow = { o: 0, to: 0, raf: 0, last: 0, drag: null, moved: false, back: 0, wheel: 0, min: 0, max: 0 };
+const FLOW_FLAT = [[0, 0, 0.74, 1], [124, 0, 0.6, 0.85], [234, 0, 0.6, 0.8], [344, 0, 0.6, 0.7], [454, 0, 0.6, 0.5]];
 const FLOW_K = [[0, 0, 1, 1], [158, 12, 0.72, 0.9], [286, 14, 0.64, 0.8], [402, 16, 0.58, 0.7], [500, 18, 0.52, 0.55]];
 function flowPlace(el, d) {
   const a = Math.min(Math.abs(d), 4), s = Math.sign(d), i = Math.floor(a), f = a - i;
-  const A = FLOW_K[i], B = FLOW_K[Math.min(4, i + 1)];
+  const K = flow.flat ? FLOW_FLAT : FLOW_K;
+  const A = K[i], B = K[Math.min(4, i + 1)];
   const mix = (n) => A[n] + (B[n] - A[n]) * f;
   const wide = body.classList.contains('sc') ? 1 : 1.3;
-  const far = innerWidth < 1100 ? 2.4 : 3.4;
+  const far = flow.flat ? 2.4 : innerWidth < 1100 ? 2.4 : 3.4;
   let op = Math.abs(d) > far ? Math.max(0, 1 - (Math.abs(d) - far) / 0.6) : 1;
   // never slide under the Continue Playing panel (and stay symmetric)
   if (flow.edge && d) {
@@ -444,7 +456,8 @@ function flowTick(now) {
   let busy = !!flow.drag || Math.abs(flow.to - flow.o) > 0.0008;
   const hp = $('history');
   const hr = hp.getBoundingClientRect();
-  flow.edge = hr.width ? hr.right + 14 : 0;
+  flow.edge = hr.width && hr.right < innerWidth / 2 ? hr.right + 14 : 0;
+  flow.flat = body.classList.contains('theme-stage');
   for (const el of $('cards').children) {
     if (el._gone || el._p == null) continue;
     el._p += (el._t - el._p) * (1 - Math.exp(-dt * 10));
@@ -676,7 +689,39 @@ const LYRIC_STYLES = {
   cube:    { name: 'Cube',       layout: 'rows', max: 12, looks: ['look-chrome', 'look-sf', 'look-chrome'], anims: ['a-cube'], align: 'left' },
   spin:    { name: 'Spin',       layout: 'rows', max: 12, looks: ['look-glass', 'look-sf', 'look-sf-accent'], anims: ['a-spin'] },
   tilt:    { name: 'Billboard',  layout: 'rows', max: 11, looks: ['look-heavy', 'look-sf-accent', 'look-glass'], anims: ['a-zoom'], align: 'left' },
+  melt:    { name: 'Melt',       layout: 'rows', max: 8,  rot: 10, looks: ['look-melt'], anims: ['a-drip'], align: 'center', fx: 'drops' },
+  cutout:  { name: 'Cut-out',    layout: 'rows', max: 22, looks: ['look-paper'], anims: ['a-slap'], align: 'center' },
+  arcade:  { name: 'Arcade',     layout: 'rows', max: 9,  looks: ['look-arcade', 'look-arcade2'], anims: ['a-step'] },
+  wide:    { name: 'Wide',       layout: 'rows', max: 13, looks: ['look-wide'], anims: ['a-rise'], align: 'center' },
+  couture: { name: 'Couture',    layout: 'rows', max: 14, looks: ['look-couture'], anims: ['a-flick'], align: 'center' },
+  tall:    { name: 'Tall',       layout: 'rows', max: 12, looks: ['look-horror', 'look-horror', 'look-horror2'], anims: ['a-tall'] },
+  crt:     { name: 'CRT',        layout: 'rows', max: 11, looks: ['look-crt'], anims: ['a-tube'], align: 'center' },
+  zap:     { name: 'Zap',        layout: 'rows', max: 9,  rot: 6, looks: ['look-zap', 'look-zap2'], anims: ['a-pop'], align: 'center', fx: 'bolts' },
+  haze:    { name: 'Haze',       layout: 'rows', max: 12, looks: ['look-haze', 'look-haze2', 'look-haze'], anims: ['a-haze'], align: 'center' },
+  mono:    { name: 'Mono',       layout: 'rows', max: 12, looks: ['look-mono'], anims: ['a-flick'], align: 'center' },
 };
+// drops / bolts that float around some styles (CSS animations only)
+function lyricFx(id) {
+  const box = $('lyr-fx');
+  const kind = (LYRIC_STYLES[id] || {}).fx || '';
+  if (box.dataset.kind === kind) return;
+  box.dataset.kind = kind; box.innerHTML = '';
+  const r = (a, b) => a + Math.random() * (b - a);
+  if (kind === 'drops') {
+    for (let i = 0; i < 46; i++) {
+      const d = document.createElement('i'); d.className = 'fx-drop';
+      d.style.cssText = `left:${r(0, 100).toFixed(1)}%;--r:${r(3, 11).toFixed(1)}px;--t:${r(5, 12).toFixed(1)}s;--d:-${r(0, 12).toFixed(1)}s`;
+      box.appendChild(d);
+    }
+  } else if (kind === 'bolts') {
+    const svg = '<svg viewBox="0 0 20 32"><path d="M12 0 2 18h7l-3 14L18 11h-7z" fill="currentColor"/></svg>';
+    for (let i = 0; i < 18; i++) {
+      const d = document.createElement('i'); d.className = 'fx-bolt'; d.innerHTML = svg;
+      d.style.cssText = `left:${r(2, 94).toFixed(1)}%;top:${r(4, 90).toFixed(1)}%;--r:${r(12, 36).toFixed(0)}px;--t:${r(1.8, 3.6).toFixed(2)}s;--d:-${r(0, 3.6).toFixed(2)}s;--a:${r(-30, 30).toFixed(0)}deg;color:${Math.random() < 0.6 ? '#ff2b86' : '#fff0f7'}`;
+      box.appendChild(d);
+    }
+  }
+}
 const OLD_STYLE = { scrawl: 'marker', stack: 'block', karaoke: 'sweep' };
 const lyricLayout = () => (LYRIC_STYLES[lstyle] || LYRIC_STYLES.poster).layout;
 
@@ -1036,6 +1081,7 @@ function frame() {
   if (shownTrack) {
     const p = currentPosition();
     if (!scrubbing) $('bar-fill').style.width = src.dur ? `${(p / src.dur) * 100}%` : '0%';
+    if (npcOn) $('np-card').style.setProperty('--p', src.dur ? Math.min(1, p / src.dur).toFixed(4) : 0);
     $('t-pos').textContent = fmt(p);
     $('t-dur').textContent = fmt(src.dur);
     const lp = p - lyricOffset();
@@ -1371,6 +1417,7 @@ function setLyricStyle(v) {
   body.classList.toggle('lp', LYRIC_STYLES[v].layout === 'rows');
   lyricIndex = -2;   // redraw the current line in the new style
   $('opt-lstyle-name').textContent = LYRIC_STYLES[v].name;
+  lyricFx(v);
   document.querySelectorAll('#ls-grid .ls-tile').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
 }
 
@@ -1566,7 +1613,7 @@ $('opt-update').addEventListener('click', () => {
 // ---------------------------------------------------------------- layouts
 // A layout is a look (Crystal, Frosted, ...) plus the lyric style and the
 // main switches. The built-in looks are listed first; layouts you save follow.
-const LOOKS = { crystal: 'Crystal', frosted: 'Frosted' };
+const LOOKS = { crystal: 'Crystal', frosted: 'Frosted', deck: 'Deck', stage: 'Stage', float: 'Float', pocket: 'Pocket' };
 const LAYOUT_SWITCHES = ['opt-showcase', 'opt-trails', 'opt-cursor', 'opt-videobg'];
 let savedLayouts = [];
 try { savedLayouts = JSON.parse(localStorage.getItem('pulse.layouts') || '[]').filter((l) => l && l.name && LOOKS[l.look]); } catch { savedLayouts = []; }
@@ -1574,6 +1621,7 @@ let activeLayout = localStorage.getItem('pulse.layout') || 'crystal';
 function setLook(look) {
   if (!LOOKS[look]) look = 'crystal';
   Object.keys(LOOKS).forEach((k) => body.classList.toggle(`theme-${k}`, k === look));
+  npcOn = ['stage', 'float', 'pocket'].includes(look);
   localStorage.setItem('pulse.look', look);
   requestAnimationFrame(flowKick);   // the covers make room for the panel
 }

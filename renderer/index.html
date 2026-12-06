@@ -88,6 +88,7 @@
     <div id="center">
       <div id="lyr-cover"><div class="lc-card"><div class="lc-art"></div><div class="lc-shine"></div></div><div class="lc-t" id="lc-t"></div><div class="lc-a" id="lc-a"></div></div>
       <div id="lyrics-big">
+        <div id="lyr-fx"></div>
         <div id="lyr-wall" class="lyr-wall"></div>
         <div class="ly prev"></div>
         <div class="ly cur"></div>
@@ -100,6 +101,23 @@
     </div>
     <div id="lyrics-status" class="muted"></div>
   </section>
+
+  <!-- now-playing card (used by the Stage, Float and Pocket layouts) -->
+  <div id="np-card">
+    <div class="npc-art"></div>
+    <div class="npc-body">
+      <div class="npc-label">Now playing</div>
+      <div class="npc-title" id="npc-title"></div>
+      <div class="npc-artist" id="npc-artist"></div>
+      <div class="npc-ctl">
+        <button data-npc="prev" title="Previous"><svg><use href="#i-prev"/></svg></button>
+        <button data-npc="toggle" class="npc-play" title="Play / pause"><svg class="np-i-play"><use href="#i-play"/></svg><svg class="np-i-pause"><use href="#i-pause"/></svg></button>
+        <button data-npc="next" title="Next"><svg><use href="#i-next"/></svg></button>
+        <button data-npc="like" title="Save to your Liked Music"><svg><use id="npc-like" href="#i-heart"/></svg></button>
+      </div>
+      <div class="npc-line"><i></i></div>
+    </div>
+  </div>
 
   <!-- the service's own page is placed over this box -->
   <div id="service-host" class="hidden"><div class="loading muted">Loading…</div></div>

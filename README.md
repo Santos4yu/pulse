@@ -42,3 +42,7 @@ helper/server.py   reads what other apps play (Windows media API), hears the bea
 renderer/          the screen (HTML/CSS/JS)
 scripts/build.js   builds pulse-helper.exe (PyInstaller) + the installer (electron-builder)
 ```
+
+## Fonts
+
+The lyric styles use free fonts bundled in `renderer/fonts` (Montserrat, Baloo 2, Playfair Display, Anton, Bebas Neue, VT323, Silkscreen, Patrick Hand, Bangers, Rubik Mono One), all under the SIL Open Font License; each licence is next to its font.
