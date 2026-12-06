@@ -109,18 +109,25 @@
     // A soft halo of light bleeding in from every edge (each side in the colour
     // of that part of the picture), breathing with the beat, with a few sparks
     // drifting off it. Drawn small and blurred, then stretched: cheap and soft.
+    // strokes go on gc unblurred; gb gets one blurred copy of the whole thing
     const gc = document.createElement('canvas'), g = gc.getContext('2d');
+    // gb is shown directly and stretched by the GPU (drawing it into the big
+    // canvas every frame cost ~7 ms)
+    const gb = document.createElement('canvas'), gbx = gb.getContext('2d');
+    gb.className = 'trails-halo';
+    gb.style.cssText = `position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:${getComputedStyle(canvas).zIndex || 'auto'}`;
+    canvas.parentNode.insertBefore(gb, canvas);
+    let gbShown = true, visAt = 0;
     const LOW = 0.25;
     const sparks = [];
     function halo(alpha) {
       const gw = Math.max(2, Math.round(w * LOW)), gh = Math.max(2, Math.round(h * LOW));
-      if (gc.width !== gw || gc.height !== gh) { gc.width = gw; gc.height = gh; }
+      if (gc.width !== gw || gc.height !== gh) { gc.width = gb.width = gw; gc.height = gb.height = gh; }
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, gw, gh);
       g.setTransform(LOW, 0, 0, LOW, 0, 0);
       g.globalCompositeOperation = 'source-over';
       g.lineJoin = 'round'; g.lineCap = 'butt';
-      g.filter = `blur(${(2.5 + 1.5 * lvl) * scale}px)`;
       const step = Math.max(8, Math.round(N / 48));
       const passes = [[38 + 26 * lvl, 0.12], [15 + 9 * lvl, 0.26], [4 + 3 * lvl, 0.55]];
       for (const [lw, pa] of passes) {
@@ -157,9 +164,12 @@
           }
         }
       }
-      g.filter = 'none';
-      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(gc, 0, 0, w, h);
+      g.globalCompositeOperation = 'source-over';
+      gbx.setTransform(1, 0, 0, 1, 0, 0);
+      gbx.clearRect(0, 0, gw, gh);
+      gbx.filter = `blur(${((2.5 + 1.5 * lvl) * scale).toFixed(2)}px)`;
+      gbx.drawImage(gc, 0, 0);
+      gbx.filter = 'none';
       // the crisp bright rim right at the edge
       ctx.lineWidth = (1.6 + 1.2 * lvl) * scale; ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
       for (let i = 0; i < N; i += step) {
@@ -199,7 +209,12 @@
       fade += ((playing ? 1 : 0) - fade) * (1 - Math.exp(-dt / 0.6));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      if (fade < 0.01 || !N) { sparks.length = 0; return; }
+      if (now - visAt > 400) { visAt = now; const vis = canvas.offsetWidth > 0; if (vis !== gbShown) { gbShown = vis; gb.style.display = vis ? '' : 'none'; } }
+      if (fade < 0.01 || !N) {
+        sparks.length = 0;
+        if (gb.width) { gbx.setTransform(1, 0, 0, 1, 0, 0); gbx.clearRect(0, 0, gb.width, gb.height); }
+        return;
+      }
       boost *= Math.exp(-dt / 0.3);
       const speed = (only ? 0.14 : 0.05) + 0.12 * lvl + 0.35 * boost;
       cruisers.forEach((c) => { c.u += speed * dt; c.len += ((0.2 + 0.1 * lvl) - c.len) * Math.min(1, dt * 3); });
@@ -233,7 +248,7 @@
     let raf = 0;
     const loop = () => { draw(); raf = requestAnimationFrame(loop); };
     loop();
-    return { frame, setOnly, stop: () => cancelAnimationFrame(raf) };
+    return { frame, setOnly, draw, stop: () => cancelAnimationFrame(raf) };
   }
   window.PulseTrails = PulseTrails;
 })();

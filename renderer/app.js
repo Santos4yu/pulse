@@ -1102,14 +1102,14 @@ $('opt-videos').addEventListener('change', (e) => {
 // Light trails running around the window border, in the video's colours
 const trails = window.PulseTrails($('trails'), { inset: 1.5, radius: 8 });
 // --------------------------------------------- smooth Mac-style cursor
-// A drawn arrow that glides after the mouse; when it moves fast two faint
+// The real pointer wears a Mac arrow (so it never lags); when it moves fast two faint
 // copies trail behind it like motion blur.
 const macCursor = (() => {
   const root = $('cursor'), svg = root.querySelector('svg');
   const layers = [0, 1, 2].map((n) => {
     const d = document.createElement('div'); d.className = 'cg';
     d.appendChild(n ? svg.cloneNode(true) : svg); root.appendChild(d);
-    return { el: d, x: -99, y: -99, k: [38, 16, 9][n] };
+    return { el: d, x: -99, y: -99, k: [60, 18, 10][n] };
   });
   let mx = -99, my = -99, raf = 0, last = 0, down = 0, on = false;
   const tick = (now) => {
@@ -1123,7 +1123,7 @@ const macCursor = (() => {
       if (gap > 0.15) busy = true;
       const sc = down ? 0.86 : 1;
       L.el.style.transform = `translate3d(${L.x.toFixed(2)}px, ${L.y.toFixed(2)}px, 0) scale(${sc})`;
-      if (n) L.el.style.opacity = Math.min(0.32 / n, gap / 90).toFixed(3);
+      L.el.style.opacity = n ? Math.min(0.3 / n, gap / 90).toFixed(3) : '0';
     });
     if (busy) raf = requestAnimationFrame(tick); else last = 0;
   };
