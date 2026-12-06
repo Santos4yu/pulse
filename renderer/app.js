@@ -1562,3 +1562,79 @@ $('opt-update').addEventListener('click', () => {
   if (updateState && updateState.state === 'ready') window.pulse.update.install();
   else window.pulse.update.check().then(showUpdate);
 });
+
+// ---------------------------------------------------------------- layouts
+// A layout is a look (Crystal, Frosted, ...) plus the lyric style and the
+// main switches. The built-in looks are listed first; layouts you save follow.
+const LOOKS = { crystal: 'Crystal', frosted: 'Frosted' };
+const LAYOUT_SWITCHES = ['opt-showcase', 'opt-trails', 'opt-cursor', 'opt-videobg'];
+let savedLayouts = [];
+try { savedLayouts = JSON.parse(localStorage.getItem('pulse.layouts') || '[]').filter((l) => l && l.name && LOOKS[l.look]); } catch { savedLayouts = []; }
+let activeLayout = localStorage.getItem('pulse.layout') || 'crystal';
+function setLook(look) {
+  if (!LOOKS[look]) look = 'crystal';
+  Object.keys(LOOKS).forEach((k) => body.classList.toggle(`theme-${k}`, k === look));
+  localStorage.setItem('pulse.look', look);
+  requestAnimationFrame(flowKick);   // the covers make room for the panel
+}
+function currentLayout(name) {
+  const sw = {};
+  LAYOUT_SWITCHES.forEach((id) => { sw[id] = $(id).checked; });
+  return { name, look: localStorage.getItem('pulse.look') || 'crystal', lstyle, lyrics: lyricsOn, sw };
+}
+function applyLayout(l) {
+  setLook(l.look);
+  if (l.lstyle && LYRIC_STYLES[l.lstyle] && l.lstyle !== lstyle) setLyricStyle(l.lstyle);
+  for (const [id, v] of Object.entries(l.sw || {})) {
+    const box = $(id);
+    if (box && box.checked !== !!v) { box.checked = !!v; box.dispatchEvent(new Event('change')); }
+  }
+  if (typeof l.lyrics === 'boolean' && l.lyrics !== lyricsOn) $('lyrics-btn').click();
+}
+function selectLayout(key) {
+  activeLayout = key;
+  localStorage.setItem('pulse.layout', key);
+  if (key.startsWith('u:')) { const l = savedLayouts.find((x) => `u:${x.name}` === key); if (l) applyLayout(l); }
+  else setLook(key);
+  renderLayouts();
+}
+function renderLayouts() {
+  const box = $('opt-layout');
+  box.innerHTML = '';
+  const add = (key, label, del) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.dataset.v = key;
+    b.classList.toggle('on', key === activeLayout);
+    b.addEventListener('click', () => { selectLayout(key); toast(`Layout: ${label}`); });
+    if (del) {
+      const x = document.createElement('span'); x.className = 'x'; x.textContent = '×'; x.title = 'Delete this layout';
+      x.addEventListener('click', (e) => {
+        e.stopPropagation();
+        savedLayouts = savedLayouts.filter((l) => l.name !== label);
+        localStorage.setItem('pulse.layouts', JSON.stringify(savedLayouts));
+        if (activeLayout === key) activeLayout = localStorage.getItem('pulse.look') || 'crystal';
+        localStorage.setItem('pulse.layout', activeLayout);
+        renderLayouts(); toast(`Deleted “${label}”`);
+      });
+      b.appendChild(x);
+    }
+    box.appendChild(b);
+  };
+  Object.entries(LOOKS).forEach(([k, v]) => add(k, v, false));
+  savedLayouts.forEach((l) => add(`u:${l.name}`, l.name, true));
+}
+$('lay-save').addEventListener('click', () => {
+  const input = $('lay-name');
+  const name = input.value.trim().slice(0, 24) || `My layout ${savedLayouts.length + 1}`;
+  const l = currentLayout(name);
+  const i = savedLayouts.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+  if (i >= 0) savedLayouts[i] = l; else savedLayouts.push(l);
+  localStorage.setItem('pulse.layouts', JSON.stringify(savedLayouts));
+  input.value = '';
+  activeLayout = `u:${name}`; localStorage.setItem('pulse.layout', activeLayout);
+  renderLayouts();
+  toast(i >= 0 ? `Updated “${name}”` : `Saved “${name}”`);
+});
+$('lay-name').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('lay-save').click(); });
+setLook(localStorage.getItem('pulse.look') || 'crystal');
+renderLayouts();
