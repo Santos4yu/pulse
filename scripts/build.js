@@ -37,6 +37,10 @@ async function main() {
     if (git('status', '--porcelain').stdout.trim()) { console.error('Commit your changes before releasing.'); process.exit(1); }
     if (!git('tag', '--list', tag).stdout.trim()) run('git', ['tag', tag]);
     run('git', ['push', 'origin', 'HEAD', tag]);
+    // create the release first so the uploads below don't race to create it
+    const have = spawnSync('gh', ['release', 'view', tag, '--repo', `${REPO.owner}/${REPO.repo}`], { encoding: 'utf8', shell: true });
+    if (have.status !== 0) run('gh', ['release', 'create', tag, '--repo', `${REPO.owner}/${REPO.repo}`, '--title', `Pulse ${pkg.version}`,
+      '--notes', 'Installed copies of Pulse update to this by themselves. New install: download Pulse-Setup and run it.']);
   }
   if (!fs.existsSync(PY)) {
     console.log('Setting up Python environment…');
