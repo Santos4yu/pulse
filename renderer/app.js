@@ -393,45 +393,163 @@ function renderHistory() {
   const hc = $('h-cover'), art = shownTrack && !shownTrack.ad && shownTrack.art ? hiRes(shownTrack.art) : '';
   if (hc.dataset.src !== art) { hc.dataset.src = art; if (art) hc.src = art; }
   hc.hidden = !art; $('history').classList.toggle('has-cover', !!art);
+  // the same cover, as the tilted glass card that sits beside the lyrics
+  const lc = document.querySelector('#lyr-cover .lc-art');
+  if (lc.dataset.src !== art) { lc.dataset.src = art; lc.style.backgroundImage = art ? `url("${art}")` : ''; }
+  $('lc-t').textContent = shownTrack && !shownTrack.ad ? shownTrack.title : '';
+  $('lc-a').textContent = shownTrack && !shownTrack.ad ? shownTrack.artist || '' : '';
+  body.classList.toggle('has-lc', !!art);
 }
+$('h-refresh').addEventListener('click', (e) => {
+  const b = e.currentTarget;
+  b.classList.remove('spin'); void b.offsetWidth; b.classList.add('spin');
+  $('history-list').scrollTo({ top: 0, behavior: 'smooth' });
+  renderHistory(); renderCards(); flowGo(0);
+});
 
 // -------------------------------------------------------------- coverflow
 // Current song in the middle, earlier songs fanned out left and right.
-const SLOTS = ['p0', 'pl1', 'pr1', 'pl2', 'pr2', 'pl3', 'pr3'];
+// Songs sit on one strip: the playing one in the middle, older ones fanned out
+// alternately left and right (1 left, 2 right, 3 left...). Dragging or the
+// wheel slides the strip; it springs back to the playing song after a while.
+const FLOW_MAX = 11;
+const flowPos = (i) => (i === 0 ? 0 : i % 2 ? -(i + 1) / 2 : i / 2);
+const flow = { o: 0, to: 0, raf: 0, last: 0, drag: null, moved: false, back: 0, wheel: 0, min: 0, max: 0 };
+const FLOW_K = [[0, 0, 1, 1], [158, 12, 0.72, 0.9], [286, 14, 0.64, 0.8], [402, 16, 0.58, 0.7], [500, 18, 0.52, 0.55]];
+function flowPlace(el, d) {
+  const a = Math.min(Math.abs(d), 4), s = Math.sign(d), i = Math.floor(a), f = a - i;
+  const A = FLOW_K[i], B = FLOW_K[Math.min(4, i + 1)];
+  const mix = (n) => A[n] + (B[n] - A[n]) * f;
+  const wide = body.classList.contains('sc') ? 1 : 1.3;
+  const far = innerWidth < 1100 ? 2.4 : 3.4;
+  let op = Math.abs(d) > far ? Math.max(0, 1 - (Math.abs(d) - far) / 0.6) : 1;
+  // never slide under the Continue Playing panel (and stay symmetric)
+  if (flow.edge && d) {
+    const half = (body.classList.contains('sc') ? 86 : 98) * mix(2);
+    const outer = innerWidth / 2 - mix(0) * wide - half;
+    op = Math.min(op, Math.max(0, Math.min(1, (outer - flow.edge) / 40 + 1)));
+  }
+  const beat = Math.max(0, 1 - Math.abs(d)) * 0.03;
+  el.style.transform = `translate(-50%, -50%) translateX(${(s * mix(0) * wide).toFixed(1)}px) rotateY(${(-s * mix(1)).toFixed(2)}deg) scale(calc(${mix(2).toFixed(4)} + ${beat.toFixed(3)} * var(--lvl)))`;
+  el.style.filter = `brightness(${mix(3).toFixed(3)})`;
+  el.style.opacity = (op * (el._a ?? 1)).toFixed(3);
+  el.style.zIndex = String(20 - Math.round(Math.abs(d) * 2));
+  el.style.pointerEvents = op < 0.2 ? 'none' : '';
+  el.classList.toggle('p0', Math.abs(d) < 0.5);
+}
+function flowTick(now) {
+  flow.raf = 0;
+  const dt = Math.min(0.05, (now - (flow.last || now)) / 1000); flow.last = now;
+  if (!flow.drag) flow.o += (flow.to - flow.o) * (1 - Math.exp(-dt * 11));
+  let busy = !!flow.drag || Math.abs(flow.to - flow.o) > 0.0008;
+  const hp = $('history');
+  const hr = hp.getBoundingClientRect();
+  flow.edge = hr.width ? hr.right + 14 : 0;
+  for (const el of $('cards').children) {
+    if (el._gone || el._p == null) continue;
+    el._p += (el._t - el._p) * (1 - Math.exp(-dt * 10));
+    if (el._a < 1) el._a = Math.min(1, el._a + dt * 4);
+    if (Math.abs(el._t - el._p) > 0.0008 || el._a < 1) busy = true;
+    flowPlace(el, el._p - flow.o);
+  }
+  const on = Math.round(flow.o) - flow.min;
+  [...$('dots').children].forEach((d, i) => d.classList.toggle('on', i === on));
+  if (busy) flowKick(); else flow.last = 0;
+}
+function flowKick() { if (!flow.raf) flow.raf = requestAnimationFrame(flowTick); }
+function flowGo(to, snap = true) {
+  flow.to = Math.max(flow.min, Math.min(flow.max, snap ? Math.round(to) : to));
+  clearTimeout(flow.back);
+  if (flow.to !== 0) flow.back = setTimeout(() => { flow.to = 0; flowKick(); }, 5000);
+  flowKick();
+}
 function renderCards() {
   const wrap = $('cards');
-  const items = shownTrack ? history.slice(0, SLOTS.length) : [];
+  const items = shownTrack ? history.slice(0, FLOW_MAX) : [];
   const keep = new Map([...wrap.children].map((el) => [el.dataset.key, el]));
   items.forEach((h, i) => {
     const key = `${h.title}\u0000${h.artist}`;
     let el = keep.get(key);
-    if (!el) {
+    if (!el || el._gone) {
       el = document.createElement('div');
       el.dataset.key = key;
       el.innerHTML = '<div class="art"></div><div class="ct"></div><div class="ca"></div>';
-      el.addEventListener('click', () => { if (!el.classList.contains('p0')) playSong(h); });
+      el.addEventListener('click', () => {
+        if (flow.moved) return;
+        if (el._song && !sameSong(el._song, shownTrack)) { playSong(el._song); flowGo(0); }
+      });
+      el._p = flowPos(i); el._a = 0;
       wrap.appendChild(el);
     }
     keep.delete(key);
-    el.className = `card ${SLOTS[i]}`;
+    el._song = h; el._t = flowPos(i);
+    el.className = 'card flow';
     const art = el.querySelector('.art');
-    art.style.backgroundImage = h.art ? `url("${h.art}")` : '';
-    art.textContent = h.art ? '' : '♪';
+    const url = h.art ? hiRes(h.art) : '';
+    if (el.dataset.art !== url) { el.dataset.art = url; art.style.backgroundImage = url ? `url("${url}")` : ''; }
+    art.textContent = url ? '' : '♪';
     el.querySelector('.ct').textContent = h.title;
     el.querySelector('.ca').textContent = h.artist || '';
   });
-  keep.forEach((el) => { el.className = 'card gone'; setTimeout(() => el.remove(), 800); });
-  if (!items.length && !wrap.querySelector('.p0')) {
+  keep.forEach((el) => {
+    if (el._gone) return;
+    el._gone = true; el.className = 'card gone';
+    el.style.transition = 'opacity .45s, transform .45s'; el.style.opacity = '0';
+    el.style.pointerEvents = 'none';
+    setTimeout(() => el.remove(), 500);
+  });
+  if (!items.length && !wrap.querySelector('[data-key="idle"]')) {
     const el = document.createElement('div');
     el.className = 'card p0'; el.dataset.key = 'idle';
     el.innerHTML = '<div class="art">♪</div><div class="ct">Nothing playing</div><div class="ca">Search to start a song</div>';
     wrap.appendChild(el);
-  }
+  } else if (items.length) wrap.querySelectorAll('[data-key="idle"]').forEach((el) => el.remove());
+  const pos = items.map((_, i) => flowPos(i));
+  flow.min = Math.min(0, ...pos); flow.max = Math.max(0, ...pos);
   const dots = $('dots');
   dots.innerHTML = '';
-  const n = Math.min(history.length, 7);
-  for (let i = 0; i < n; i++) dots.appendChild(Object.assign(document.createElement('i'), { className: i === 0 && shownTrack ? 'on' : '' }));
+  for (let p = flow.min; p <= flow.max && items.length > 1; p++) dots.appendChild(document.createElement('i'));
+  flowGo(sameSong(history[0], shownTrack) ? 0 : flow.to);
 }
+// drag and wheel on the cover row
+(() => {
+  const wrap = $('cards');
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    flow.drag = { x: e.clientX, o: flow.o, t: performance.now(), v: 0, lx: e.clientX };
+    flow.moved = false;
+    clearTimeout(flow.back);
+    flowKick();
+  });
+  addEventListener('pointermove', (e) => {
+    const d = flow.drag; if (!d) return;
+    const dx = e.clientX - d.x;
+    if (!flow.moved && Math.abs(dx) > 6) { flow.moved = true; wrap.classList.add('drag'); try { wrap.setPointerCapture(e.pointerId); } catch {} }
+    if (!flow.moved) return;
+    const now = performance.now(), step = body.classList.contains('sc') ? 150 : 190;
+    d.v = 0.8 * d.v + 0.2 * ((e.clientX - d.lx) / Math.max(1, now - d.t));
+    d.lx = e.clientX; d.t = now;
+    let o = d.o - dx / step;
+    if (o < flow.min) o = flow.min - (flow.min - o) * 0.35;      // rubber band at the ends
+    if (o > flow.max) o = flow.max + (o - flow.max) * 0.35;
+    flow.o = o; flow.to = o;
+  });
+  const up = () => {
+    const d = flow.drag; if (!d) return;
+    flow.drag = null; wrap.classList.remove('drag');
+    if (flow.moved) flowGo(flow.o - d.v * 1.6);
+    setTimeout(() => { flow.moved = false; }, 0);
+  };
+  addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  wrap.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const dv = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    flowGo(flow.to + dv / 140, false);
+    clearTimeout(flow.wheel);
+    flow.wheel = setTimeout(() => flowGo(flow.to), 140);
+  }, { passive: false });
+  addEventListener('resize', flowKick);
+})();
 
 // ---------------------------------------------------------------- lyrics
 function showLyrics(src) {
@@ -553,6 +671,11 @@ const LYRIC_STYLES = {
   cinema:  { name: 'Subtitles',  layout: 'line' },
   type:    { name: 'Typewriter', layout: 'line' },
   line:    { name: 'Clean',      layout: 'line' },
+  flip:    { name: 'Flip 3D',    layout: 'rows', max: 12, looks: ['look-sf', 'look-sf-accent', 'look-sf'], anims: ['a-flip'], align: 'left' },
+  duo:     { name: 'Duo',        layout: 'rows', max: 13, looks: ['look-heavy', 'look-script'], anims: ['a-swing'], align: 'left' },
+  cube:    { name: 'Cube',       layout: 'rows', max: 12, looks: ['look-chrome', 'look-sf', 'look-chrome'], anims: ['a-cube'], align: 'left' },
+  spin:    { name: 'Spin',       layout: 'rows', max: 12, looks: ['look-glass', 'look-sf', 'look-sf-accent'], anims: ['a-spin'] },
+  tilt:    { name: 'Billboard',  layout: 'rows', max: 11, looks: ['look-heavy', 'look-sf-accent', 'look-glass'], anims: ['a-zoom'], align: 'left' },
 };
 const OLD_STYLE = { scrawl: 'marker', stack: 'block', karaoke: 'sweep' };
 const lyricLayout = () => (LYRIC_STYLES[lstyle] || LYRIC_STYLES.poster).layout;
@@ -573,7 +696,7 @@ function buildRows(c, text, styleId, rnd) {
   let wi = 0, lastLook = '';
   rows.forEach((r, ri) => {
     const rowEl = document.createElement('div');
-    let look = st.looks[Math.floor(rnd() * st.looks.length)];
+    let look = styleId === 'duo' ? st.looks[ri % 2] : st.looks[Math.floor(rnd() * st.looks.length)];
     if (look === lastLook && st.looks.length > 1) look = st.looks[(st.looks.indexOf(look) + 1) % st.looks.length];
     lastLook = look;
     const anim = st.anims[Math.floor(rnd() * st.anims.length)];
@@ -978,6 +1101,54 @@ $('opt-videos').addEventListener('change', (e) => {
 });
 // Light trails running around the window border, in the video's colours
 const trails = window.PulseTrails($('trails'), { inset: 1.5, radius: 8 });
+// --------------------------------------------- smooth Mac-style cursor
+// A drawn arrow that glides after the mouse; when it moves fast two faint
+// copies trail behind it like motion blur.
+const macCursor = (() => {
+  const root = $('cursor'), svg = root.querySelector('svg');
+  const layers = [0, 1, 2].map((n) => {
+    const d = document.createElement('div'); d.className = 'cg';
+    d.appendChild(n ? svg.cloneNode(true) : svg); root.appendChild(d);
+    return { el: d, x: -99, y: -99, k: [38, 16, 9][n] };
+  });
+  let mx = -99, my = -99, raf = 0, last = 0, down = 0, on = false;
+  const tick = (now) => {
+    raf = 0;
+    const dt = Math.min(0.05, (now - (last || now)) / 1000); last = now;
+    let busy = false;
+    layers.forEach((L, n) => {
+      const f = 1 - Math.exp(-dt * L.k);
+      L.x += (mx - L.x) * f; L.y += (my - L.y) * f;
+      const gap = Math.hypot(mx - L.x, my - L.y);
+      if (gap > 0.15) busy = true;
+      const sc = down ? 0.86 : 1;
+      L.el.style.transform = `translate3d(${L.x.toFixed(2)}px, ${L.y.toFixed(2)}px, 0) scale(${sc})`;
+      if (n) L.el.style.opacity = Math.min(0.32 / n, gap / 90).toFixed(3);
+    });
+    if (busy) raf = requestAnimationFrame(tick); else last = 0;
+  };
+  const kick = () => { if (!raf && on) raf = requestAnimationFrame(tick); };
+  addEventListener('pointermove', (e) => {
+    mx = e.clientX; my = e.clientY;
+    if (layers[0].x < -90) layers.forEach((L) => { L.x = mx; L.y = my; });
+    root.classList.remove('out'); kick();
+  }, { passive: true });
+  document.addEventListener('pointerleave', () => root.classList.add('out'));
+  document.documentElement.addEventListener('mouseleave', () => root.classList.add('out'));
+  addEventListener('blur', () => root.classList.add('out'));
+  addEventListener('pointerdown', () => { down = 1; last = 0; kick(); }, true);
+  addEventListener('pointerup', () => { down = 0; kick(); }, true);
+  return { set(v) { on = v; body.classList.toggle('mac-cursor', v); kick(); } };
+})();
+let cursorOn = localStorage.getItem('pulse.cursor') !== 'off';
+macCursor.set(cursorOn);
+$('opt-cursor').checked = cursorOn;
+$('opt-cursor').addEventListener('change', (e) => {
+  cursorOn = e.target.checked;
+  localStorage.setItem('pulse.cursor', cursorOn ? 'on' : 'off');
+  macCursor.set(cursorOn);
+});
+
 let trailsOn = localStorage.getItem('pulse.trails') !== 'off';
 body.classList.toggle('no-trails', !trailsOn);
 $('opt-trails').checked = trailsOn;

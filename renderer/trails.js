@@ -122,7 +122,7 @@
       g.lineJoin = 'round'; g.lineCap = 'butt';
       g.filter = `blur(${(2.5 + 1.5 * lvl) * scale}px)`;
       const step = Math.max(8, Math.round(N / 48));
-      const passes = [[38 + 26 * lvl, 0.22], [15 + 9 * lvl, 0.45], [4 + 3 * lvl, 1]];
+      const passes = [[38 + 26 * lvl, 0.12], [15 + 9 * lvl, 0.26], [4 + 3 * lvl, 0.55]];
       for (const [lw, pa] of passes) {
         g.lineWidth = lw * scale;
         for (let i = 0; i < N; i += step) {
@@ -133,6 +133,28 @@
           g.beginPath();
           for (let k = i; k <= Math.min(N, i + step); k++) { const q = pts[k % N]; if (k === i) g.moveTo(q.x, q.y); else g.lineTo(q.x, q.y); }
           g.stroke();
+        }
+      }
+      // glows that travel around the border, swelling on every beat
+      g.globalCompositeOperation = 'lighter';
+      for (const c of cruisers) {
+        const n = Math.max(6, Math.round(c.len * N));
+        const head = Math.round((((c.u % 1) + 1) % 1) * N);
+        const chunks = 18, per = Math.ceil(n / chunks);
+        const pulse = 0.75 + 0.9 * lvl + 0.6 * boost;
+        for (const [lw, pa] of [[70 + 60 * lvl, 0.30], [30 + 26 * lvl, 0.55], [10 + 8 * lvl, 0.95]]) {
+          g.lineWidth = lw * scale;
+          for (let k = 0; k < chunks; k++) {
+            const f = k / chunks;
+            const a = Math.sin(Math.PI * Math.min(1, (1 - f) * 1.15)) ** 1.3 * pa * pulse * alpha;   // soft at both ends
+            if (a < 0.01) continue;
+            let [r, gg, b] = colourAt(pts[((head - (k * per + (per >> 1))) % N + N) % N]);
+            if (pa > 0.9) { r += (255 - r) * 0.45; gg += (255 - gg) * 0.45; b += (255 - b) * 0.45; }
+            g.strokeStyle = `rgba(${r | 0},${gg | 0},${b | 0},${Math.min(1, a).toFixed(3)})`;
+            g.beginPath();
+            for (let j = 0; j <= per; j++) { const q = pts[((head - (k * per + j)) % N + N) % N]; if (j === 0) g.moveTo(q.x, q.y); else g.lineTo(q.x, q.y); }
+            g.stroke();
+          }
         }
       }
       g.filter = 'none';
@@ -178,6 +200,9 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       if (fade < 0.01 || !N) { sparks.length = 0; return; }
+      boost *= Math.exp(-dt / 0.3);
+      const speed = (only ? 0.14 : 0.05) + 0.12 * lvl + 0.35 * boost;
+      cruisers.forEach((c) => { c.u += speed * dt; c.len += ((0.2 + 0.1 * lvl) - c.len) * Math.min(1, dt * 3); });
       ctx.globalCompositeOperation = 'lighter';
       halo(fade * (0.75 + 0.35 * lvl));
       sparkle(dt, fade * (0.6 + 0.4 * lvl));
@@ -191,7 +216,8 @@
       else if (f.c) sides = [f.c, f.c, f.c, f.c];
       // a strong beat fires a pair of flashes from the bottom middle
       const k = f.lvl || 0, now = performance.now();
-      if (false && playing && k > 0.72 && lastKick < 0.55 && now - lastBurst > 280) {
+      if (playing && k > 0.72 && lastKick < 0.55 && now - lastBurst > 250) { lastBurst = now; boost = Math.min(1, boost + 0.7); }
+      if (false) {
         lastBurst = now; boost = Math.min(1, boost + 0.6);
         const start = only ? 0.5 : 0;
         bursts.push({ u: start, dir: 1, v: 0.55, len: 0.09, age: 0, life: 1.3, a: Math.min(1, 0.5 + k * 0.6) });

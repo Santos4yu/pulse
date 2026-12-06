@@ -71,7 +71,8 @@
     <div class="h-head">
       <svg class="ic"><use href="#i-history"/></svg>
       <img id="h-cover" alt="" hidden />
-      <div><div class="h-title">Continue Playing</div><div class="h-sub" id="h-sub">Recently played</div></div>
+      <div class="h-txt"><div class="h-title">Continue Playing</div><div class="h-sub" id="h-sub">Recently played</div></div>
+      <button id="h-refresh" class="h-btn" title="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <ul id="history-list"></ul>
     <div id="history-empty" class="muted">Songs you play show up here.</div>
@@ -85,6 +86,7 @@
       <div id="hero"><div id="hero-title"></div><div id="hero-artist"></div></div>
     </div>
     <div id="center">
+      <div id="lyr-cover"><div class="lc-card"><div class="lc-art"></div><div class="lc-shine"></div></div><div class="lc-t" id="lc-t"></div><div class="lc-a" id="lc-a"></div></div>
       <div id="lyrics-big">
         <div id="lyr-wall" class="lyr-wall"></div>
         <div class="ly prev"></div>
@@ -170,6 +172,7 @@
     <div class="menu-head">Settings</div>
     <label class="row"><input type="checkbox" id="opt-showcase" /> Showcase layout (tall clock, floating controls)</label>
     <label class="row"><input type="checkbox" id="opt-trails" /> Glow around the border</label>
+    <label class="row"><input type="checkbox" id="opt-cursor" /> Smooth Mac-style cursor</label>
     <label class="row"><input type="checkbox" id="opt-videobg" /> Show the music video behind Pulse <kbd>V</kbd></label>
     <label class="row"><input type="checkbox" id="opt-bestq" /> Best video quality (up to 4K) <span class="muted small" id="opt-quality"></span></label>
     <label class="row"><input type="checkbox" id="opt-videos" /> Also show regular videos from my browser</label>
@@ -249,6 +252,7 @@
   <div id="toast" class="hidden"></div>
 
   <canvas id="sampler" width="24" height="24" hidden></canvas>
+  <div id="cursor" aria-hidden="true"><svg viewBox="0 0 28 28"><path d="M6 3.5v19.2l4.6-4.3 2.9 6.6 3.3-1.4-2.9-6.5h6.4z" fill="#000" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
   <script src="trails.js"></script>
   <script src="app.js"></script>
   <script src="search.js"></script>
