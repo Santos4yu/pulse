@@ -32,6 +32,7 @@ right away with **Settings → Restart to update**).
 ```
 npm start        # run from source (needs the Python env, see Start Pulse.cmd)
 npm run dist     # build the installer into dist\
+npm run release  # build it and publish a GitHub release (installed copies update to it)
 ```
 
 ```
