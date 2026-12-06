@@ -1343,8 +1343,7 @@ body.mac-cursor input[type="text"], body.mac-cursor input[type="search"], body.m
    video, held up by soft shadows. Continue Playing is bigger, turned to the
    side and placed right next to the covers. */
 body.theme-crystal #history, body.theme-crystal.sc #history {
-  --hw: clamp(230px, calc(50vw - 360px), 310px);
-  width: var(--hw); left: calc(50% - min(470px, 50vw - 300px) - var(--hw));
+  width: var(--hw); left: calc(var(--hr) - var(--hw));
   top: 50%; bottom: auto; max-height: min(450px, calc(100vh - 300px));
   transform: translateY(-48%) perspective(1100px) rotateY(24deg); transform-origin: 0% 50%;
   padding: 0; border-radius: 0; background: none; box-shadow: none;
@@ -1599,3 +1598,14 @@ body.theme-pocket.sc #bar, body.theme-pocket.sc #fab { opacity: 0; transition: o
 body.theme-pocket.sc #bar:hover, body.theme-pocket.sc #fab:hover, body.theme-pocket.sc #bar:focus-within { opacity: 1; }
 body.theme-pocket.show-lyrics.has-lc #lyr-cover { opacity: 0; }
 body.theme-pocket.show-lyrics.has-lc #lyrics-big { left: 4vw; right: 34vw; }
+
+/* ------------------------------------------- sizes that follow the window (v1.0.5) */
+/* --hr: where the Crystal list ends (just left of the cover row); --hw: its width */
+:root { --hr: calc(50vw - min(470px, 50vw - 300px)); --hw: clamp(200px, calc(var(--hr) - 24px), 310px);
+  --lcw: clamp(170px, 22vh, 260px); }
+/* lyrics view: the cover card and the lyrics always start right of the list */
+body.theme-crystal #lyr-cover { left: max(31%, calc(var(--hr) + 44px + var(--lcw) / 2)); width: var(--lcw); }
+body.theme-crystal.show-lyrics.has-lc #lyrics-big { left: max(45%, calc(var(--hr) + 88px + var(--lcw))); }
+#lyr-cover { width: var(--lcw); }
+/* Stage: the round buttons sit in the top corner of the now-playing card */
+body.theme-stage.sc #fab { z-index: 31; bottom: auto; top: calc(50% - 106px); right: calc(100vw - var(--colx) - var(--col) + 14px); }

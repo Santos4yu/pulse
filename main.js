@@ -489,10 +489,18 @@ function getView(id) {
 }
 
 // Put every service view where it belongs (hidden / behind / on top).
+// Pulse is laid out for about 1280x800; bigger windows zoom the whole screen
+// up evenly so every layout keeps its proportions instead of leaving gaps.
+function fitZoom(full) {
+  if (!ui || ui.webContents.isDestroyed()) return;
+  const k = Math.max(1, Math.min(2, Math.min(full.width / 1280, full.height / 800)));
+  if (Math.abs(ui.webContents.getZoomFactor() - k) > 0.005) ui.webContents.setZoomFactor(k);
+}
 function applyLayout() {
   if (!win || win.isDestroyed()) return;
   const full = fullBounds();
   ui.setBounds(full);
+  fitZoom(full);
   for (const [id, view] of Object.entries(views)) {
     const wc = view.webContents;
     if (id === pageService && pageRect) {
@@ -633,7 +641,8 @@ ipcMain.handle('svc:open', (_e, id) => { if (SERVICES[id]) getView(id); return t
 ipcMain.handle('svc:show', (_e, id, rect) => {
   pageService = SERVICES[id] ? id : null;
   if (pageService) getView(pageService);
-  pageRect = rect ? { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) } : null;
+  const z = ui && !ui.webContents.isDestroyed() ? ui.webContents.getZoomFactor() : 1;   // the screen is zoomed to fit the window
+  pageRect = rect ? { x: Math.round(rect.x * z), y: Math.round(rect.y * z), width: Math.round(rect.width * z), height: Math.round(rect.height * z) } : null;
   applyLayout();
   return true;
 });
@@ -942,7 +951,8 @@ function createWindow() {
   win.contentView.addChildView(ui);
   ui.setBounds(fullBounds());
   ui.webContents.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  ui.webContents.once('did-finish-load', () => win.show());
+  ui.webContents.once('did-finish-load', () => { fitZoom(fullBounds()); win.show(); });
+  ui.webContents.on('did-finish-load', () => fitZoom(fullBounds()));
   win.on('resize', applyLayout);
   win.on('closed', () => { for (const w of edges.values()) if (!w.isDestroyed()) w.destroy(); edges.clear(); app.quit(); });
   win.on('maximize', () => ui.webContents.send('maximized', true));
