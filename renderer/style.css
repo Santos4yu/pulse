@@ -1684,3 +1684,93 @@ body.theme-deck.show-lyrics.has-lc #lyrics-big, body.theme-stage.show-lyrics.has
    the clock, covers and controls keep the spacing of an 800px-tall window */
 body.sc #stage { top: max(40px, calc(50vh - 360px)); bottom: max(150px, calc(50vh - 250px)); }
 body.sc:not(.theme-pocket) #bar { bottom: max(16px, calc(50vh - 384px)); }
+
+/* ===================================================== smooth (v1.0.7) */
+/* Beat effects only fade or scale ready-made glows, which the graphics card does
+   for free; nothing changes a blur size every frame (that forced a repaint). */
+#glow-top { height: 44px; transform-origin: 50% 0; transform: scaleY(calc((14 + 30 * var(--lvl)) / 44)); will-change: transform, opacity; }
+#glow-bottom { height: 94px; transform-origin: 50% 100%; transform: scaleY(calc((24 + 70 * var(--lvl)) / 94)); will-change: transform, opacity; }
+#glow-bottom::after { transform-origin: 50% 100%; transform: scaleY(calc(94 / (24 + 70 * var(--lvl)))); }
+#glow { box-shadow: inset 0 0 36px 3px rgba(var(--c), .8); opacity: calc(.35 + .65 * var(--lvl)); will-change: opacity; }
+body:not(.no-trails) #glow { opacity: calc(.19 + .36 * var(--lvl)); }
+.logo { box-shadow: 0 0 10px rgba(var(--c), .8); }
+#bar { box-shadow: 0 24px 60px rgba(0,0,0,.45); }
+body.sc #bar { box-shadow: none; }
+
+/* clock: a steady soft glow, plus a glow copy that only fades with the beat */
+#time { position: relative; text-shadow: 0 4px 30px rgba(0, 0, 0, 0.35); }
+body.sc #time { text-shadow: 0 0 6px rgba(var(--c), .28); }
+#time::after {
+  content: attr(data-t); position: absolute; inset: 0; pointer-events: none;
+  color: transparent; -webkit-text-stroke: 0 transparent;
+  text-shadow: 0 0 18px rgba(var(--c), .55);
+  opacity: calc(.1 + .9 * var(--lvl)); will-change: opacity;
+}
+
+/* covers: the playing one glows with the beat the same way */
+.card .art { position: relative; }
+.card.p0 { box-shadow: 0 28px 60px rgba(0,0,0,.5); }
+body.sc .card.p0 { box-shadow: none; }
+body.sc .card.p0 .art, body.theme-crystal .card.p0 .art { box-shadow: 0 18px 40px rgba(0,0,0,.5); }
+.card .art::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 22px rgba(var(--c), .42); opacity: 0; transition: opacity .4s;
+}
+.card.p0 .art::after { opacity: calc(.2 + .8 * var(--lvl)); transition: none; will-change: opacity; }
+.lc-card { box-shadow: -14px 24px 50px rgba(0,0,0,.45); }
+.lc-card::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 28px rgba(var(--c), .3); opacity: calc(.2 + .8 * var(--lvl)); will-change: opacity;
+}
+
+/* progress: the fill is stretched by the graphics card instead of re-measured */
+#bar-fill { width: 100% !important; transform-origin: 0 50%; transform: scaleX(0); will-change: transform; }
+
+/* living background: drawn small in a canvas and stretched (see ambient.js) */
+#bg .blob, #bg-art { display: none !important; }
+#ambient { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s; }
+#bg.on #ambient { opacity: 1; }
+
+/* ------------------------------------------------- motion polish (v1.0.7) */
+:root { --ease-out: cubic-bezier(.22, 1, .36, 1); }
+/* play / pause: the icons turn into each other instead of swapping */
+#playbtn, .npc-play { position: relative; }
+#icon-play, #icon-pause, body.playing #icon-play, body.playing #icon-pause,
+.np-i-play, .np-i-pause, body.playing .np-i-play, body.playing .np-i-pause { display: block !important; }
+#playbtn svg, .npc-play svg { transition: opacity .2s ease, transform .45s var(--spring); }
+#icon-pause, .np-i-pause { position: absolute; inset: 0; margin: auto; opacity: 0; transform: scale(.4) rotate(-90deg); }
+body.playing #icon-pause, body.playing .np-i-pause { opacity: 1; transform: none; }
+body.playing #icon-play, body.playing .np-i-play { opacity: 0; transform: scale(.4) rotate(90deg); }
+.round:active { transform: scale(.9); }
+.ctl.big:active, body.sc .ctl.big:active { transform: scale(.88); }
+
+/* a new song: names come in softly out of a blur, covers cross-fade */
+@keyframes riseSoft { from { opacity: 0; transform: translateY(10px); filter: blur(8px); } }
+body.sc.switching #hero-title { animation: riseSoft .6s var(--ease-out); }
+body.sc.switching #hero-artist { animation: riseSoft .6s .07s var(--ease-out) backwards; }
+body.switching .lc-t, body.switching .npc-title { animation: riseSoft .6s var(--ease-out); }
+body.switching .lc-a, body.switching .npc-artist { animation: riseSoft .6s .07s var(--ease-out) backwards; }
+.lc-art, .npc-art { transition: background-image .6s ease; }
+body.switching #h-cover { animation: fadeOnly .5s ease; }
+
+/* opening Pulse: things settle in one after another */
+@keyframes enterUp { from { opacity: 0; transform: translateY(16px); } }
+@keyframes enterFade { from { opacity: 0; } }
+#clock { animation: enterUp .9s var(--ease-out) .05s backwards; }
+#center { animation: enterFade 1s ease .15s backwards; }   /* no movement here: it holds the pinned Float cover */
+#carousel { animation: enterUp 1s var(--ease-out) .15s backwards; }
+#history { animation: enterFade .9s ease .3s backwards; }
+#bar { animation: enterFade .9s ease .4s backwards; }
+#bg { animation: enterFade 1.2s ease backwards; }
+
+/* ---------------------------------------------------- details (v1.0.7) */
+html, body { font-optical-sizing: auto; text-rendering: optimizeLegibility; }
+#time, #t-pos, #t-dur, .npc-line { font-variant-numeric: tabular-nums; }   /* the clock never shifts as digits change */
+#hero-title, .lc-t, .npc-title { text-wrap: balance; }
+::selection { background: rgba(var(--c), .35); }
+button:focus { outline: none; }
+button:focus-visible, input:focus-visible { outline: 2px solid rgba(var(--c), .85); outline-offset: 2px; }
+/* list rows: a soft lift on hover */
+#history-list li { transition: background .25s ease, transform .4s var(--spring); }
+#history-list li:not(.current):hover { transform: translateX(3px); }
+#history-list li:not(.current):active { transform: scale(.98); }

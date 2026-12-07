@@ -211,7 +211,7 @@ function setTrack(t) {
   $('bar-artist').textContent = [t.artist, t.album].filter(Boolean).join(' · ');
   $('bar-art').src = t.art || '';
   if (t.art) {
-    $('bg-art').src = t.art; $('bg-art').classList.add('on'); pickColor(t.art);
+    $('bg-art').src = t.art; $('bg-art').classList.add('on'); pickColor(t.art); ambient.setArt(t.art);
     $('bg').style.setProperty('--art', `url("${t.art}")`); $('bg').classList.add('on');
   }
   const where = origin === 'inside' ? t.app : appName(t.app);
@@ -301,7 +301,8 @@ function sceneColor(a) {
   return hsl(h, Math.min(0.95, Math.max(0.62, s0 * 1.15)), Math.min(0.64, Math.max(0.55, l0 + 0.1)));
 }
 const mix = (from, to, k) => { for (let i = 0; i < 3; i++) from[i] += (to[i] - from[i]) * k; };
-let lastC = '';
+let lastC = '', lastCAt = 0, lyrColAt = 0;
+// colours restyle the whole page, so while they glide they are updated ~25 times a second, not every frame
 function liveColour() {
   const now = performance.now();
   const dt = Math.min(0.1, (now - liveT) / 1000); liveT = now;
@@ -313,7 +314,7 @@ function liveColour() {
   if (vid) {
     mix(glide.a, vid.a || [235, 235, 240], k);
     mix(glide.b, vid.b || vid.a || [225, 225, 230], k);
-    setLyricColors(...lyricPair(glide.a.map(Math.round), glide.b.map(Math.round)));
+    if (now - lyrColAt > 40) { lyrColAt = now; setLyricColors(...lyricPair(glide.a.map(Math.round), glide.b.map(Math.round))); }
   }
   for (let i = 0; i < 4; i++) {
     const sd = vid && vid.sides && sceneColor(vid.sides[i]);
@@ -321,7 +322,7 @@ function liveColour() {
   }
   accent = glide.c.map(Math.round);
   const key = accent.join(', ');
-  if (key !== lastC) { lastC = key; root.style.setProperty('--c', key); }
+  if (key !== lastC && now - lastCAt > 40) { lastC = key; lastCAt = now; root.style.setProperty('--c', key); }
 }
 
 // ------------------------------------------------------ continue playing
@@ -436,10 +437,16 @@ function flowPlace(el, d) {
   const far = flow.flat ? 2.4 : innerWidth < 1100 ? 2.4 : 3.4;
   let op = Math.abs(d) > far ? Math.max(0, 1 - (Math.abs(d) - far) / 0.6) : 1;
   // never slide under the Continue Playing panel (and stay symmetric)
+  const half = (body.classList.contains('sc') ? 86 : 98) * mix(2);
   if (flow.edge && d) {
-    const half = (body.classList.contains('sc') ? 86 : 98) * mix(2);
     const outer = innerWidth / 2 - mix(0) * wide - half;
     op = Math.min(op, Math.max(0, Math.min(1, (outer - flow.edge) / 40 + 1)));
+  }
+  // and never get cut off by the window edge: fade out just before it
+  if (d) {
+    const x = (flow.cx ?? innerWidth / 2) + s * mix(0) * wide;
+    const room = Math.min(x - half, innerWidth - x - half);
+    op = Math.min(op, Math.max(0, Math.min(1, (room - 10) / 50)));
   }
   const beat = Math.max(0, 1 - Math.abs(d)) * 0.03;
   el.style.transform = `translate(-50%, -50%) translateX(${(s * mix(0) * wide).toFixed(1)}px) rotateY(${(-s * mix(1)).toFixed(2)}deg) scale(calc(${mix(2).toFixed(4)} + ${beat.toFixed(3)} * var(--lvl)))`;
@@ -454,9 +461,14 @@ function flowTick(now) {
   const dt = Math.min(0.05, (now - (flow.last || now)) / 1000); flow.last = now;
   if (!flow.drag) flow.o += (flow.to - flow.o) * (1 - Math.exp(-dt * 11));
   let busy = !!flow.drag || Math.abs(flow.to - flow.o) > 0.0008;
-  const hp = $('history');
-  const hr = hp.getBoundingClientRect();
-  flow.edge = hr.width && hr.right < innerWidth / 2 ? hr.right + 14 : 0;
+  // where the list ends: measured a few times a second, not every frame (measuring forces a layout)
+  if (!flow.edgeAt || now - flow.edgeAt > 250) {
+    flow.edgeAt = now;
+    const hr = $('history').getBoundingClientRect();
+    flow.edge = hr.width && hr.right < innerWidth / 2 ? hr.right + 14 : 0;
+    const cr = $('cards').getBoundingClientRect();
+    flow.cx = cr.width ? cr.left + cr.width / 2 : innerWidth / 2;
+  }
   flow.flat = body.classList.contains('theme-stage');
   for (const el of $('cards').children) {
     if (el._gone || el._p == null) continue;
@@ -945,11 +957,10 @@ const scrubFrac = (e) => { const r = $('progress').getBoundingClientRect(); retu
 $('progress').addEventListener('pointerdown', (e) => {
   if (!current().dur) return;
   scrubbing = true; $('progress').setPointerCapture(e.pointerId); body.classList.add('scrubbing');
-  $('bar-fill').style.width = `${Math.max(0, Math.min(1, scrubFrac(e))) * 100}%`;
+  scrubShow(e);
 });
-$('progress').addEventListener('pointermove', (e) => {
-  if (scrubbing) $('bar-fill').style.width = `${Math.max(0, Math.min(1, scrubFrac(e))) * 100}%`;
-});
+const scrubShow = (e) => { fillShown = -1; $('bar-fill').style.transform = `scaleX(${Math.max(0, Math.min(1, scrubFrac(e))).toFixed(5)})`; };
+$('progress').addEventListener('pointermove', (e) => { if (scrubbing) scrubShow(e); });
 $('progress').addEventListener('pointerup', (e) => {
   if (!scrubbing) return;
   scrubbing = false; body.classList.remove('scrubbing');
@@ -1059,6 +1070,19 @@ const fmt = (s) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 const vizBars = [...document.querySelectorAll('#viz i')];
+// The beat level goes only to the parts that react to it (setting it on the
+// whole page made the browser restyle everything every frame), and only when
+// it has changed.
+const LVL_EL = ['glow-top', 'glow-bottom', 'glow', 'clock', 'cards', 'lyrics-big', 'lyr-cover', 'bar', 'np-card', 'ls-grid']
+  .map((id) => document.getElementById(id)).filter(Boolean);
+document.querySelectorAll('.logo').forEach((el) => LVL_EL.push(el));
+let lvlShown = -1, posText = '', durText = '', fillShown = -1;
+function setLvl(v) {
+  if (v === lvlShown) return;
+  lvlShown = v;
+  const t = String(v);
+  for (const el of LVL_EL) el.style.setProperty('--lvl', t);
+}
 
 function frame() {
   const src = current();
@@ -1069,21 +1093,25 @@ function frame() {
   const target = playing ? Math.max(Math.pow(incoming, 1.6) * 0.8, kick) : 0;
   shown = target > shown ? shown + (target - shown) * 0.6 : shown * 0.92;
   kick *= 0.85; incoming *= 0.95; mids *= 0.95;
-  root.style.setProperty('--lvl', shown.toFixed(3));
+  setLvl(Math.round(shown * 100) / 100);
 
-  const tnow = performance.now() / 1000;
-  vizBars.forEach((b, i) => {
-    const wobble = 0.5 + 0.5 * Math.sin(tnow * (5 + i * 1.7) + i);
-    const v = playing ? (i % 2 ? shown : mids) * (0.45 + 0.55 * wobble) : 0;
-    b.style.height = `${4 + v * 20}px`;
-  });
+  if (!body.classList.contains('sc')) {   // the little bars only show in the classic layout
+    const tnow = performance.now() / 1000;
+    vizBars.forEach((b, i) => {
+      const wobble = 0.5 + 0.5 * Math.sin(tnow * (5 + i * 1.7) + i);
+      const v = playing ? (i % 2 ? shown : mids) * (0.45 + 0.55 * wobble) : 0;
+      b.style.height = `${4 + v * 20}px`;
+    });
+  }
 
   if (shownTrack) {
     const p = currentPosition();
-    if (!scrubbing) $('bar-fill').style.width = src.dur ? `${(p / src.dur) * 100}%` : '0%';
-    if (npcOn) $('np-card').style.setProperty('--p', src.dur ? Math.min(1, p / src.dur).toFixed(4) : 0);
-    $('t-pos').textContent = fmt(p);
-    $('t-dur').textContent = fmt(src.dur);
+    const frac = src.dur ? Math.min(1, p / src.dur) : 0;
+    if (!scrubbing && frac !== fillShown) { fillShown = frac; $('bar-fill').style.transform = `scaleX(${frac.toFixed(5)})`; }
+    if (npcOn) $('np-card').style.setProperty('--p', frac.toFixed(4));
+    const pt = fmt(p), dt = fmt(src.dur);
+    if (pt !== posText) { posText = pt; $('t-pos').textContent = pt; }
+    if (dt !== durText) { durText = dt; $('t-dur').textContent = dt; }
     const lp = p - lyricOffset();
     const i = findLine(lp + LYRIC_LEAD);
     if (i !== lyricIndex) { lyricIndex = i; if (lyricsOn) highlightLine(i); }
@@ -1101,6 +1129,7 @@ function frame() {
     body.classList.toggle('ly-gap', rest);
   }
   liveColour();
+  ambient.frame(performance.now(), shown);
   if (trailsOn) trails.frame({ lvl: shown, sides: glide.sides.map((c) => c.map(Math.round)), playing });
   edgeFrame(playing);
   iconFrame(playing);
@@ -1131,8 +1160,11 @@ showVolume(1);
 // ---------------------------------------------------------------- clock
 function tickClock() {
   const now = new Date();
-  $('time').textContent = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, '');
-  $('date').textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const tt = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, '');
+  const dd = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  const te = $('time');
+  if (te.dataset.t !== tt) { te.textContent = tt; te.dataset.t = tt; }   // once a minute, not every second
+  if ($('date').textContent !== dd) $('date').textContent = dd;
 }
 
 // ---------------------------------------------------------------- wiring
@@ -1534,7 +1566,8 @@ function edgeFrame(playing) {
 // ============================================================ taskbar / tray icon
 // The window's icon becomes the cover with a ring that pulses on the beat.
 const ico = document.createElement('canvas'); ico.width = ico.height = 64;
-const icx = ico.getContext('2d');
+// a plain (CPU) canvas: reading a GPU canvas back for the PNG stalled a frame each time
+const icx = ico.getContext('2d', { willReadFrequently: true });
 let icoArt = null, icoArtSrc = null, lastIcon = 0, iconIdle = false;
 async function loadIconArt(src) {
   icoArtSrc = src; icoArt = null;
@@ -1693,6 +1726,7 @@ renderLayouts();
 function alignRow() {
   const r = $('cards').getBoundingClientRect();
   if (r.height) document.documentElement.style.setProperty('--rowy', `${Math.round(r.top + r.height / 2)}px`);
+  flow.edgeAt = 0; flowKick();   // the covers re-check the list and the window edges
 }
 // measured again once panels and covers have finished sliding into place
 var alignT;   // var: setLook runs before this line
