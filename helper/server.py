@@ -11,6 +11,7 @@ import re
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -390,16 +391,156 @@ def lyrics_options(title, artist, duration):
 
 
 def lyrics_by_id(lid):
+    if str(lid).startswith("ytm:"):
+        got = ytm_timed(str(lid)[4:])
+        return (got[0], 0.0) if got else ([], 0.0)
     data = http_json(f"https://lrclib.net/api/get/{int(lid)}")
     if data and data.get("syncedLyrics"):
         return parse_lrc(data["syncedLyrics"]), float(data.get("duration") or 0)
     return [], 0.0
 
 
+# ------------------------------------------------- YouTube Music's own lyrics
+# YouTube Music has lyrics timed to its own recordings (from Musixmatch), with
+# no sign-in. For the song it is playing they are timed to that exact audio;
+# for Spotify the official recording on YouTube Music is the same master.
+# Music videos only get untimed words there, so those fall back to lrclib.
+
+YTM = "https://music.youtube.com/youtubei/v1/"
+YTM_WEB = {"clientName": "WEB_REMIX", "clientVersion": "1.20241204.01.00", "hl": "en"}
+YTM_APP = {"clientName": "ANDROID_MUSIC", "clientVersion": "7.21.50", "hl": "en"}
+YTM_SONGS = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"   # search filter: songs only
+ytm_cache = {}
+
+
+def ytm_post(ep, body, client):
+    data = json.dumps({"context": {"client": client}, **body}).encode()
+    req = urllib.request.Request(YTM + ep + "?prettyPrint=false", data=data, headers={
+        "Content-Type": "application/json", "Origin": "https://music.youtube.com",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def ytm_walk(o, key):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == key:
+                yield v
+            yield from ytm_walk(v, key)
+    elif isinstance(o, list):
+        for v in o:
+            yield from ytm_walk(v, key)
+
+
+def loose(s):
+    """Lower case, no accents, letters and digits only (works for Spanish titles too)."""
+    s = unicodedata.normalize("NFKD", (s or "").casefold())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", " ", s).strip()
+
+
+def same_song(a_title, a_artist, b_title, b_artist):
+    ta, tb = loose(clean_title(a_title)), loose(clean_title(b_title))
+    if not ta or not tb or not (ta == tb or ta in tb or tb in ta):
+        return False
+    aa, ab = loose(a_artist), loose(b_artist)
+    if not aa or not ab:
+        return True
+    wa, wb = set(aa.split()), set(ab.split())
+    return bool(wa & wb)
+
+
+def run_text(col):
+    return "".join(r.get("text", "") for r in (col.get("text") or {}).get("runs", []))
+
+
+def ytm_timed(video_id):
+    """YouTube Music's lyrics for one of its tracks, if they are timed: lines, title, artist."""
+    if video_id in ytm_cache:
+        return ytm_cache[video_id]
+    out = None
+    n = ytm_post("next", {"videoId": video_id, "isAudioOnly": True}, YTM_WEB)
+    title = artist = ""
+    for r in ytm_walk(n, "playlistPanelVideoRenderer"):
+        if r.get("videoId") == video_id:
+            title = "".join(x.get("text", "") for x in r.get("title", {}).get("runs", []))
+            artist = "".join(x.get("text", "") for x in r.get("shortBylineText", {}).get("runs", []))
+            break
+    bid = next((b for b in ytm_walk(n, "browseId") if str(b).startswith("MPLY")), None)
+    if bid:
+        b = ytm_post("browse", {"browseId": bid}, YTM_APP)
+        timed = next(ytm_walk(b, "timedLyricsData"), None) or []
+        lines = []
+        for l in timed:
+            cr = l.get("cueRange") or {}
+            if "startTimeMilliseconds" not in cr:
+                continue
+            text = (l.get("lyricLine") or "").strip()
+            if text in ("♪", "♫", "♬"):
+                text = ""
+            lines.append({"t": int(cr["startTimeMilliseconds"]) / 1000, "text": text,
+                          "e": int(cr.get("endTimeMilliseconds") or 0) / 1000})
+        words = [l for l in lines if l["text"]]
+        if len(words) >= 4 and len(lines) >= 0.8 * len(timed):
+            lines.sort(key=lambda l: l["t"])
+            out = (lines, title, artist)
+    ytm_cache[video_id] = out
+    return out
+
+
+def ytm_find(title, artist, duration, tol=2.5):
+    """The official recording of a song on YouTube Music: (video id, length)."""
+    s = ytm_post("search", {"query": f"{clean_title(title)} {artist}", "params": YTM_SONGS}, YTM_WEB)
+    for item in list(ytm_walk(s, "musicResponsiveListItemRenderer"))[:6]:
+        cols = [run_text(c.get("musicResponsiveListItemFlexColumnRenderer", {})) for c in item.get("flexColumns", [])]
+        if len(cols) < 2:
+            continue
+        vid = (item.get("playlistItemData") or {}).get("videoId")
+        m = re.search(r"(\d+):(\d\d)\s*$", cols[1])
+        length = int(m.group(1)) * 60 + int(m.group(2)) if m else 0
+        if not vid or not same_song(title, artist, cols[0], cols[1].split(" • ")[0]):
+            continue
+        if duration and (not length or abs(length - duration) > tol):
+            continue   # another cut (radio edit, video, live): its timing would be off
+        return vid, length
+    return None, 0
+
+
+def ytm_lyrics(title, artist, duration, video_id=""):
+    """(lines, id) from YouTube Music, timed to what is playing, or (None, None)."""
+    try:
+        if video_id:
+            got = ytm_timed(video_id)
+            if got and (not got[1] or same_song(title, artist, got[1], got[2] or artist)):
+                return got[0], f"ytm:{video_id}"
+        if title:
+            tol = 1.0 if video_id else 2.5   # a music video must be the song itself
+            key = ("find", loose(title), loose(artist), round(duration or 0), tol)
+            if key not in ytm_cache:
+                ytm_cache[key] = ytm_find(title, artist, duration, tol)
+            vid, _ = ytm_cache[key]
+            if vid:
+                got = ytm_timed(vid)
+                if got:
+                    return got[0], f"ytm:{vid}"
+    except Exception as e:
+        log("youtube music lyrics:", e)
+    return None, None
+
+
+def best_lyrics(track, video_id=""):
+    """YouTube Music's lyrics timed to this recording when it has them, else lrclib's."""
+    lines, lid = ytm_lyrics(track["title"], track["artist"], track["duration"], video_id)
+    if lines:
+        return lines, 0.0, lid
+    return fetch_lyrics_full(track)
+
+
 async def load_lyrics(track):
     song_len, lid = 0.0, None
     try:
-        lines, song_len, lid = await asyncio.to_thread(fetch_lyrics_full, track)
+        lines, song_len, lid = await asyncio.to_thread(best_lyrics, track)
     except Exception as e:
         log("lyrics error:", e)
         lines = []
@@ -407,7 +548,7 @@ async def load_lyrics(track):
         return  # song changed while we were fetching
     state["lyrics"] = lines
     state["lyrics_meta"] = {"song_duration": song_len, "id": lid}
-    log(f"lyrics: {len(lines)} lines" if lines else "lyrics: none found")
+    log(f"lyrics: {len(lines)} lines ({'YouTube Music' if str(lid).startswith('ytm:') else 'lrclib'})" if lines else "lyrics: none found")
     await broadcast({"type": "lyrics", "lines": lines, "status": "ok" if lines else "none",
                      "song_duration": song_len, "id": lid})
 
@@ -785,7 +926,8 @@ async def lyrics_for(ws, msg):
     lines, song_len, lid = [], 0.0, None
     if track["title"]:
         try:
-            lines, song_len, lid = await asyncio.to_thread(fetch_lyrics_full, track)
+            vid = re.sub(r"[^A-Za-z0-9_-]", "", str(msg.get("videoId") or ""))[:20]
+            lines, song_len, lid = await asyncio.to_thread(best_lyrics, track, vid)
         except Exception as e:
             log("lyrics error:", e)
     try:
@@ -801,7 +943,13 @@ async def other_lyrics(ws, msg):
     title, artist = str(msg.get("title") or "")[:300], str(msg.get("artist") or "")[:300]
     try:
         if msg.get("cmd") == "lyrics_options":
-            opts = await asyncio.to_thread(lyrics_options, title, artist, float(msg.get("duration") or 0))
+            dur = float(msg.get("duration") or 0)
+            vid = re.sub(r"[^A-Za-z0-9_-]", "", str(msg.get("videoId") or ""))[:20]
+            opts = await asyncio.to_thread(lyrics_options, title, artist, dur)
+            ylines, yid = await asyncio.to_thread(ytm_lyrics, title, artist, dur, vid)
+            if ylines:
+                opts.insert(0, {"id": yid, "lines": ylines, "duration": dur, "name": title, "artist": artist,
+                                "album": "YouTube Music · timed to this recording"})
             await ws.send(json.dumps({"type": "lyrics_options", "title": title, "artist": artist, "options": opts}))
         else:
             lines, song_len = await asyncio.to_thread(lyrics_by_id, msg.get("id") or 0)

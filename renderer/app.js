@@ -127,7 +127,8 @@ window.pulse.svc.onState((s) => {
   // starts), so lyrics timed to this exact version (song or video) are found.
   if (inside.wantLyrics && (s.dur > 0 || performance.now() - inside.changedAt > 4000)) {
     inside.wantLyrics = false;
-    command('lyrics_for', { title: inside.track.title, artist: inside.track.artist, album: inside.track.album, duration: s.dur || 0 });
+    command('lyrics_for', { title: inside.track.title, artist: inside.track.artist, album: inside.track.album, duration: s.dur || 0,
+      videoId: s.service === 'ytmusic' ? s.videoId || '' : '' });
   }
   chooseOrigin();
 });
@@ -597,6 +598,7 @@ function showLyrics(src) {
   setLyricRows('', '', '');
   const msg = !lyricsOn ? '' : { loading: 'Looking for lyrics…', none: 'No synced lyrics for this one' }[status] || '';
   $('lyrics-status').textContent = has ? '' : msg;
+  if (overlay === 'ol') showTiming();
 }
 
 // ---------------------------------------------------- word timing
@@ -880,7 +882,20 @@ let audioOut = { name: '', bt: false };
 function introOffset(s) {
   return s.songLen && s.dur && s.dur - s.songLen > 4 && s.dur - s.songLen < 90 && s === inside ? s.dur - s.songLen : 0;
 }
-function manualOffset(t) { return Number(localStorage.getItem(`pulse.offset.${lyrKey(t)}`)) || 0; }
+// Your own timing for a song, kept with the lyrics you set it on (other lyrics
+// for the song are timed differently, so it doesn't carry over to them).
+const lyrId = (s) => String(s.lyricsId || '');
+const timedToTrack = (s) => lyrId(s).startsWith('ytm:');   // YouTube Music's lyrics for this very recording
+function manualOffset(s) {
+  if (!s || !s.track) return 0;
+  try { const o = JSON.parse(localStorage.getItem(`pulse.offset2.${lyrKey(s.track)}`) || 'null'); if (o && o.id === lyrId(s)) return Number(o.v) || 0; } catch {}
+  return 0;
+}
+function setManualOffset(s, v) {
+  const key = `pulse.offset2.${lyrKey(s.track)}`;
+  if (Math.abs(v) < 0.005) localStorage.removeItem(key);
+  else localStorage.setItem(key, JSON.stringify({ id: lyrId(s), v }));
+}
 function lyricDelay() {
   const v = localStorage.getItem('pulse.lyrdelay');
   return v != null && v !== '' ? Number(v) || 0 : audioOut.bt ? 0.18 : 0;
@@ -889,7 +904,7 @@ function lyricDelay() {
 function contentOffset() {
   const s = current();
   if (!s.track) return 0;
-  return introOffset(s) + manualOffset(s.track) + syncShift(s.track);
+  return introOffset(s) + manualOffset(s) + syncShift(s.track);
 }
 function lyricOffset() {
   const s = current();
@@ -899,13 +914,12 @@ function lyricOffset() {
 function nudgeLyrics(d) {
   const s = current();
   if (!s.track) return;
-  const key = `pulse.offset.${lyrKey(s.track)}`;
-  const v = Math.round(((Number(localStorage.getItem(key)) || 0) + d) * 10) / 10;
-  localStorage.setItem(key, String(v));
+  const v = Math.round((manualOffset(s) + d) * 20) / 20;
+  setManualOffset(s, v);
   sync.locked = true;                 // you set it by ear: listening stops moving it
   lyricIndex = -2;
-  showTiming();
-  toast(`Lyrics ${v === 0 ? 'back on time' : v > 0 ? `${v}s later` : `${-v}s earlier`}  ·  [ and ] to adjust`);
+  showTiming(); tapList(true);
+  toast(`Lyrics ${Math.abs(v) < 0.005 ? 'back on time' : v > 0 ? `${v}s later` : `${-v}s earlier`}  ·  [ and ] to adjust`);
 }
 
 // The players report their position a few times a second, each report a
@@ -1414,6 +1428,7 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'ArrowRight' && e.ctrlKey) control('next');
   if (e.code === 'ArrowLeft' && e.ctrlKey) control('prev');
   if (e.code === 'KeyL' && !e.ctrlKey) $('lyrics-btn').click();
+  if (e.code === 'KeyT' && !e.ctrlKey) tapKey(e.timeStamp);
   if (e.code === 'BracketLeft') nudgeLyrics(-0.5);
   if (e.code === 'BracketRight') nudgeLyrics(0.5);
   if (e.code === 'ArrowUp' && e.ctrlKey) setVolume(volume + 0.05);
@@ -1710,26 +1725,26 @@ document.querySelectorAll('#opt-bgmotion button').forEach((b) => b.classList.tog
 // the sung parts of the lyrics up against that, and when they are clearly off
 // (half a second or more, with one clear answer) it moves them to match.
 const sync = { key: '', sum: null, cnt: null, heard: 0, at: 0, locked: false, fixes: 0, rev: 0 };
-const autoSyncOn = () => localStorage.getItem('pulse.autosync') !== 'off';
+const autoSyncOn = () => localStorage.getItem('pulse.autosync2') === 'on';
 let syncMemo = { k: '', v: 0 };
 function syncShift(t) {
-  if (!autoSyncOn()) return 0;
   const s = current();
+  if (!autoSyncOn() || timedToTrack(s)) return 0;
   const k = `${lyrKey(t)}|${s.lyricsId || ''}|${sync.rev}`;
   if (syncMemo.k !== k) {
     let v = 0;
-    try { const o = JSON.parse(localStorage.getItem(`pulse.sync.${lyrKey(t)}`) || 'null'); if (o && o.id === (s.lyricsId || null)) v = Number(o.v) || 0; } catch {}
+    try { const o = JSON.parse(localStorage.getItem(`pulse.sync2.${lyrKey(t)}`) || 'null'); if (o && String(o.id || '') === lyrId(s)) v = Number(o.v) || 0; } catch {}
     syncMemo = { k, v };
   }
   return syncMemo.v;
 }
 function syncHear(vp) {
   const s = current();
-  if (!s.track || !s.playing || !lyricLines || lyricLines.length < 4 || !autoSyncOn()) return;
+  if (!s.track || !s.playing || !lyricLines || lyricLines.length < 4 || !autoSyncOn() || timedToTrack(s)) return;
   const key = lyrKey(s.track);
   if (sync.key !== key || !sync.sum) {
     const n = Math.ceil((s.dur > 0 ? s.dur : 600) * 10) + 20;
-    Object.assign(sync, { key, sum: new Float32Array(n), cnt: new Uint8Array(n), heard: 0, at: performance.now(), locked: !!manualOffset(s.track), fixes: 0 });
+    Object.assign(sync, { key, sum: new Float32Array(n), cnt: new Uint8Array(n), heard: 0, at: performance.now(), locked: !!manualOffset(s), fixes: 0 });
   }
   if (sync.locked) return;
   const b = Math.floor((currentPosition() - 0.05) * 10);
@@ -1784,11 +1799,11 @@ function syncCheck(s) {
   let rival = -1;
   for (const [d, r] of rs) if (Math.abs(d - bd) >= 1.5 && r > rival) rival = r;
   if (Math.abs(bd) < 0.5 || best < 0.22 || best - r0 < 0.08 || best - rival < 0.04) return;
-  const key = `pulse.sync.${lyrKey(s.track)}`;
+  const key = `pulse.sync2.${lyrKey(s.track)}`;
   let prev = 0;
-  try { const o = JSON.parse(localStorage.getItem(key) || 'null'); if (o && o.id === (s.lyricsId || null)) prev = Number(o.v) || 0; } catch {}
+  try { const o = JSON.parse(localStorage.getItem(key) || 'null'); if (o && String(o.id || '') === lyrId(s)) prev = Number(o.v) || 0; } catch {}
   const v = Math.round((prev + bd) * 10) / 10;
-  localStorage.setItem(key, JSON.stringify({ id: s.lyricsId || null, v }));
+  localStorage.setItem(key, JSON.stringify({ id: lyrId(s), v }));
   sync.rev++; sync.fixes++; lyricIndex = -2;
   showTiming();
   toast(`Lyrics matched to the singing · moved ${Math.abs(bd).toFixed(1)}s ${bd > 0 ? 'later' : 'earlier'}`);
@@ -1821,7 +1836,8 @@ function openOtherLyrics() {
   olFor = lyrKey(s.track);
   $('ol-song').textContent = `${s.track.title} · ${s.track.artist}`;
   $('ol-msg').textContent = 'Looking for other versions…';
-  if (!command('lyrics_options', { title: s.track.title, artist: s.track.artist, duration: s.dur || 0 })) $('ol-msg').textContent = 'Lyrics aren’t connected right now.';
+  tapList(true);
+  if (!command('lyrics_options', { title: s.track.title, artist: s.track.artist, duration: s.dur || 0, videoId: s === inside && s.service === 'ytmusic' ? s.videoId || '' : '' })) $('ol-msg').textContent = 'Lyrics aren’t connected right now.';
 }
 function showLyricOptions(msg) {
   const s = current();
@@ -1830,9 +1846,9 @@ function showLyricOptions(msg) {
   list.innerHTML = '';
   const cur = s.lyrics || [];
   // the lyrics on screen first, then versions that are actually timed differently
-  const shown = cur.length ? [{ id: s.lyricsId, name: s.track.title, artist: s.track.artist, album: '', duration: s.songLen || 0, lines: cur, sh: 0 }] : [];
+  const shown = cur.length ? [{ id: s.lyricsId, name: s.track.title, artist: s.track.artist, album: timedToTrack(s) ? 'YouTube Music · timed to this recording' : '', duration: s.songLen || s.dur || 0, lines: cur, sh: 0 }] : [];
   for (const o of msg.options || []) {
-    if (o.id === s.lyricsId) { if (shown[0]) shown[0].album = o.album; continue; }
+    if (String(o.id) === lyrId(s)) { if (shown[0]) shown[0].album = o.album; continue; }
     const sh = cur.length ? shiftBetween(cur, o.lines) : null;
     // the same timing as one already listed (copies on compilations): picking it would change nothing
     if (shown.some((x) => Math.abs((x.duration || o.duration) - o.duration) <= 1.5 && x.sh != null && sh != null && Math.abs(x.sh - sh) < 0.12)) continue;
@@ -1842,7 +1858,7 @@ function showLyricOptions(msg) {
   if (!shown.length) return;
   for (const o of shown.slice(0, 12)) {
     const li = document.createElement('li');
-    const using = o.id === s.lyricsId;
+    const using = String(o.id) === lyrId(s);
     li.classList.toggle('on', using);
     const t = document.createElement('div'); t.className = 't'; t.textContent = `${o.name || s.track.title} · ${o.artist || ''}`;
     const a = document.createElement('div'); a.className = 'a';
@@ -1866,29 +1882,30 @@ function takePickedLyrics(msg, chosen) {
   for (const s of [inside, outside]) {
     if (!s.track || s.track.title !== msg.title || s.track.artist !== msg.artist) continue;
     s.lyrics = msg.lines; s.lyricsStatus = 'ok'; s.lyricsId = msg.id;
-    if (msg.song_duration) s.songLen = msg.song_duration;
-    if (chosen) localStorage.setItem(`pulse.lyrpick.${lyrKey(s.track)}`, String(msg.id));
-    if (s === current()) { showLyrics(s); sync.locked = !!manualOffset(s.track); sync.fixes = 0; sync.rev++; showTiming(); }
+    s.songLen = msg.song_duration || 0;
+    if (chosen) localStorage.setItem(`pulse.lyrpick2.${lyrKey(s.track)}`, String(msg.id));
+    if (s === current()) { showLyrics(s); sync.locked = !!manualOffset(s); sync.fixes = 0; sync.rev++; lyricIndex = -2; showTiming(); tapList(true); }
   }
   if (chosen) toast('Using these lyrics for this song');
 }
 function usePickedLyrics(s) {
   if (!s.track) return;
-  const id = Number(localStorage.getItem(`pulse.lyrpick.${lyrKey(s.track)}`)) || 0;
-  if (id && id !== s.lyricsId) command('lyrics_pick', { id, title: s.track.title, artist: s.track.artist });
+  const id = localStorage.getItem(`pulse.lyrpick2.${lyrKey(s.track)}`) || '';
+  if (id && id !== lyrId(s)) command('lyrics_pick', { id, title: s.track.title, artist: s.track.artist });
 }
 
 // timing controls: this song (Other lyrics) and the speakers (Settings)
-const secs = (v) => (Math.abs(v) < 0.05 ? 'On time' : `${Math.abs(v).toFixed(Math.abs(v) < 1 ? 2 : 1).replace(/0$/, '')}s ${v > 0 ? 'later' : 'earlier'}`);
+const secs = (v) => (Math.abs(v) < 0.025 ? 'On time' : `${Number(Math.abs(v).toFixed(Math.abs(v) < 1 ? 2 : 1))}s ${v > 0 ? 'later' : 'earlier'}`);
 function showTiming() {
   const s = current();
   const t = s.track;
-  if ($('ol-off')) $('ol-off').textContent = t ? secs(manualOffset(t)) : 'On time';
+  if ($('ol-off')) $('ol-off').textContent = t ? secs(manualOffset(s)) : 'On time';
   if ($('ol-sync')) {
     const v = t ? syncShift(t) : 0, intro = t ? introOffset(s) : 0;
-    $('ol-sync').textContent = [
+    $('ol-sync').textContent = !t || !s.lyrics || !s.lyrics.length ? '' : [
+      timedToTrack(s) ? 'From YouTube Music, timed to this exact recording.' : 'From lrclib, timed by fans to a copy of this song.',
       intro ? `Music video: the song starts ${intro.toFixed(1)}s in` : '',
-      v ? `Matched to the singing: ${Math.abs(v).toFixed(1)}s ${v > 0 ? 'later' : 'earlier'}` : autoSyncOn() ? 'Pulse listens to the singing and lines the lyrics up when they are off.' : '',
+      v ? `Matched to the singing: ${Math.abs(v).toFixed(1)}s ${v > 0 ? 'later' : 'earlier'}` : '',
     ].filter(Boolean).join(' · ');
   }
   const set = localStorage.getItem('pulse.lyrdelay');
@@ -1902,7 +1919,84 @@ document.querySelectorAll('[data-delay]').forEach((b) => b.addEventListener('cli
   lyricIndex = -2; showTiming();
 }));
 $('opt-delay').addEventListener('dblclick', () => { localStorage.removeItem('pulse.lyrdelay'); showTiming(); toast('Speaker delay: automatic'); });
-$('opt-autosync').addEventListener('change', (e) => { localStorage.setItem('pulse.autosync', e.target.checked ? 'on' : 'off'); sync.rev++; lyricIndex = -2; showTiming(); });
+$('opt-autosync').addEventListener('change', (e) => { localStorage.setItem('pulse.autosync2', e.target.checked ? 'on' : 'off'); sync.rev++; lyricIndex = -2; showTiming(); });
+
+// Tap to sync: click a line the moment the singer starts it, and the whole song
+// moves to match. More taps refine it (the middle of the last few counts).
+const REACT = 0.2;                                  // a click comes about this long after you hear the line start
+let taps = { key: '', offs: [] };
+let tapShown = '';
+function tapList(force) {
+  const box = $('ol-tap');
+  if (!box || overlay !== 'ol') return;
+  const s = current();
+  const lines = lyricLines || [];
+  const words = [];
+  lines.forEach((l, i) => { if ((l.text || '').trim()) words.push(i); });
+  if (!s.track || words.length < 2) { box.classList.add('hidden'); return; }
+  box.classList.remove('hidden');
+  if (!force && box.matches(':hover')) return;    // don't move a line you are about to click
+  const cur = Math.max(-1, findLine(currentPosition() - lyricOffset() + LYRIC_LEAD));
+  let at = words.findIndex((i) => i >= cur);
+  if (at < 0) at = words.length - 1;
+  const pick = words.slice(Math.max(0, at - 1), Math.max(0, at - 1) + 6);
+  const sig = `${lyrId(s)}|${pick.join(',')}|${cur}`;
+  if (!force && sig === tapShown) return;
+  tapShown = sig;
+  const ul = $('ol-tap-list');
+  ul.innerHTML = '';
+  for (const i of pick) {
+    const li = document.createElement('li');
+    li.textContent = lines[i].text;
+    li.dataset.i = i;
+    li.classList.toggle('cur', i === cur);
+    ul.appendChild(li);
+  }
+}
+function tapLine(i, ts) {
+  const s = current();
+  if (!s.track || !lyricLines || !lyricLines[i]) return;
+  const p = currentPosition() - Math.max(0, (performance.now() - ts) / 1000);
+  const want = p - REACT - lyricLines[i].t;        // the offset that starts line i when you heard it
+  const key = `${lyrKey(s.track)}|${lyrId(s)}`;
+  if (taps.key !== key) taps = { key, offs: [] };
+  taps.offs = taps.offs.filter((o) => Math.abs(o - want) < 1).concat(want).slice(-3);
+  const sorted = [...taps.offs].sort((a, b) => a - b);
+  const h = sorted.length >> 1;
+  const total = sorted.length % 2 ? sorted[h] : (sorted[h - 1] + sorted[h]) / 2;
+  const v = Math.round((manualOffset(s) + total - lyricOffset()) * 20) / 20;
+  setManualOffset(s, v);
+  sync.locked = true; lyricIndex = -2;
+  showTiming(); tapList(true);
+  toast(Math.abs(v) < 0.03 ? 'Lyrics were already on time' : `Lyrics lined up · ${secs(v).toLowerCase()}${taps.offs.length > 1 ? `  ·  ${taps.offs.length} taps` : ''}`);
+}
+$('ol-tap-list').addEventListener('mousedown', (e) => {
+  const li = e.target.closest('li');
+  if (!li) return;
+  e.preventDefault();
+  e.stopPropagation();          // the list is redrawn: "a click outside closes the menu" must not see the old line
+  const i = Number(li.dataset.i);
+  tapLine(i, e.timeStamp);
+  const now = document.querySelector(`#ol-tap-list li[data-i="${i}"]`);
+  if (now) { now.classList.add('tapped'); setTimeout(() => now.classList.remove('tapped'), 450); }
+});
+$('ol-tap-reset').addEventListener('click', () => {
+  const s = current(); if (!s.track) return;
+  setManualOffset(s, 0); taps = { key: '', offs: [] };
+  lyricIndex = -2; showTiming(); tapList(true);
+  toast('Lyrics back to their own timing');
+});
+setInterval(() => { if (overlay === 'ol') tapList(false); }, 200);
+// T: the line that just started, for fine-tuning once they are close
+function tapKey(ts) {
+  const s = current();
+  if (!s.track || !lyricLines || !lyricLines.length) return;
+  const p = currentPosition() - Math.max(0, (performance.now() - ts) / 1000) - REACT - lyricOffset();
+  let best = -1, bd = 1.5;
+  lyricLines.forEach((l, i) => { if ((l.text || '').trim() && Math.abs(l.t - p) < bd) { bd = Math.abs(l.t - p); best = i; } });
+  if (best < 0) { openOtherLyrics(); toast('Click the line the moment it’s sung'); return; }
+  tapLine(best, ts);
+}
 $('opt-other').addEventListener('click', openOtherLyrics);
 showTiming();
 

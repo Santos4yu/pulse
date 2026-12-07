@@ -231,10 +231,10 @@
     <div class="muted small hint">The cover of the song that is playing, flowing behind Pulse. Still keeps it from moving.</div>
     <div class="menu-sub">Lyrics</div>
     <button class="menu-btn ls-open" id="opt-lstyle">Lyric style <b id="opt-lstyle-name">Poster</b><span class="muted small">Change ›</span></button>
-    <label class="row"><input type="checkbox" id="opt-autosync" /> Match lyrics to the singing (Pulse listens to the song)</label>
+    <label class="row"><input type="checkbox" id="opt-autosync" /> Guess the timing by listening (experimental, lrclib lyrics only)</label>
     <div class="timing-row"><span>Speaker delay</span><button class="ol-step" data-delay="-0.05" title="Lyrics earlier">−</button><b id="opt-delay" title="Double-click: automatic">Auto</b><button class="ol-step" data-delay="0.05" title="Lyrics later">+</button></div>
     <button class="menu-btn ol-open" id="opt-other">Other lyrics for this song…</button>
-    <div class="muted small hint">Lyrics early on every song? Turn the speaker delay up a little. Bluetooth headphones are set for you. For one song, use <kbd>[</kbd> and <kbd>]</kbd>.</div>
+    <div class="muted small hint">Lyrics off on one song? Open Other lyrics and click a line the moment it’s sung, or press <kbd>T</kbd> as a line starts. Early on every song? Turn the speaker delay up a little.</div>
     <div class="menu-sub">Screen glow</div>
     <label class="row"><input type="checkbox" id="opt-edge" /> Glow around my screen edges</label>
     <div class="seg" id="opt-edgepos">
@@ -277,8 +277,12 @@
   <div id="ol-menu" class="glass menu hidden">
     <div class="menu-head">Other lyrics</div>
     <div id="ol-song" class="muted small"></div>
-    <div class="timing-row"><span>Timing for this song</span><button class="ol-step" data-ol="-0.1" title="Earlier ( [ key )">−</button><b id="ol-off">On time</b><button class="ol-step" data-ol="0.1" title="Later ( ] key )">+</button></div>
     <div id="ol-sync" class="muted small"></div>
+    <div id="ol-tap" class="hidden">
+      <div class="ol-tap-head"><b>Tap to sync</b><span class="muted small">Click a line the moment it’s sung</span><button id="ol-tap-reset" class="ol-link" title="Back to the lyrics' own timing">Reset</button></div>
+      <ul id="ol-tap-list"></ul>
+    </div>
+    <div class="timing-row"><span>This song</span><button class="ol-step wide" data-ol="-1" title="1 second earlier">−1s</button><button class="ol-step" data-ol="-0.1" title="Earlier ( [ key: half a second )">−</button><b id="ol-off">On time</b><button class="ol-step" data-ol="0.1" title="Later ( ] key: half a second )">+</button><button class="ol-step wide" data-ol="1" title="1 second later">+1s</button></div>
     <ul id="ol-list"></ul>
     <div id="ol-msg" class="muted small"></div>
   </div>
