@@ -1,7 +1,7 @@
 // Runs before YouTube Music / SoundCloud / Google sign-in pages load.
 // On Google's sign-in page, hide the Chrome-only browser details so the page
 // matches the Firefox name Pulse gives there.
-const { contextBridge } = require('electron');
+const { contextBridge, ipcRenderer } = require('electron');
 
 if (location.hostname === 'accounts.google.com') {
   try {
@@ -38,4 +38,11 @@ if (/(^|\.)music\.youtube\.com$|(^|\.)soundcloud\.com$/.test(location.hostname))
       },
     });
   } catch { /* the dom-ready hook in main.js covers it */ }
+  // Tell Pulse at once when the time jumps or a new song loads, so lyrics and
+  // the time follow a seek, a skip or the next song without waiting for a poll.
+  let poke = 0;
+  const tell = () => { if (!poke) poke = setTimeout(() => { poke = 0; ipcRenderer.send('svc:poke'); }, 30); };
+  for (const ev of ['seeked', 'loadedmetadata', 'durationchange', 'play', 'pause', 'emptied', 'ratechange', 'ended']) {
+    document.addEventListener(ev, tell, true);
+  }
 }

@@ -1,4 +1,4 @@
-/* Pulse â€“ clear glass theme */
+/* Pulse – clear glass theme */
 :root { --vw: min(1vw, 12.8px); --vh: min(1vh, 8px);
   --c: 255, 138, 61;          /* accent, taken from the album art */
   --lvl: 0;                   /* 0..1, driven by the beat */
@@ -588,7 +588,7 @@ body.queue-open .card.pr2 { opacity: 0; }
 /* Typewriter: words appear as they're sung */
 .lstyle-type .ly.cur { font-family: "Cascadia Mono", "Consolas", monospace; font-stretch: normal; text-transform: none; font-weight: 600; font-size: clamp(30px, calc(3.8 * var(--vw)), 56px); }
 .lstyle-type .ly.cur span { background: none; color: #fff; -webkit-background-clip: border-box; background-clip: border-box; animation: none; opacity: calc(var(--k) * 30); }
-.lstyle-type .ly.cur::after { content: "â–"; color: rgb(var(--c)); animation: blink 1s steps(1) infinite; }
+.lstyle-type .ly.cur::after { content: "▍"; color: rgb(var(--c)); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
 /* ------------------------------------------------- segmented settings */
@@ -910,7 +910,7 @@ body.sc #addpl-btn { grid-area: left; justify-self: end; margin-right: 40px; col
 .ls-tile:hover { transform: translateY(-2px); border-color: rgba(255,255,255,.3); }
 .ls-tile.on { border-color: rgba(var(--c), .95); box-shadow: 0 0 0 1px rgba(var(--c), .9), 0 0 22px rgba(var(--c), .35); }
 .ls-name { position: absolute; left: 10px; bottom: 7px; font-size: 11.5px; font-weight: 700; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
-.ls-tile.on .ls-name::after { content: " âœ“"; color: rgb(var(--c)); }
+.ls-tile.on .ls-name::after { content: " ✓"; color: rgb(var(--c)); }
 .lyr-prev { position: absolute; inset: 0 0 18px; display: flex; align-items: center; justify-content: center; pointer-events: none; overflow: hidden; }
 .lyr-prev .ly.cur { font-size: 21px; line-height: 1.05; text-align: center; max-width: 92%; filter: drop-shadow(0 2px 6px rgba(0,0,0,.6)); }
 .lyr-prev.is-rows .ly.cur { display: flex; flex-direction: column; align-items: center; font-family: var(--ui); text-transform: none; letter-spacing: 0; font-stretch: normal; }
@@ -2004,7 +2004,8 @@ body.theme-clear.sc #lyrics-big::after { left: 2%; right: 18%; height: 30px;
 body.theme-clear.show-lyrics:not(.ly-gap) #clock { opacity: .92; }
 
 /* menus open just above the block */
-body.theme-clear.sc .menu { bottom: calc(var(--cb) + 116px); }
+body.theme-clear.sc .menu { bottom: calc(var(--cb) + 116px); max-height: calc(100vh - var(--cb) - 132px); }
+body.theme-clear.sc #ls-picker { max-height: calc(100vh - var(--cb) - 132px); }
 body.theme-clear.sc #settings { max-height: calc(100vh - var(--cb) - 160px); }
 body.theme-clear.sc #ol-menu { left: calc((100vw - var(--bar-w)) / 2 - 20px); max-height: calc(100vh - var(--cb) - 170px); }
 body.theme-clear.sc #search-panel { bottom: calc(var(--cb) + 124px); }

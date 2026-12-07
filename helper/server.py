@@ -933,7 +933,8 @@ async def lyrics_for(ws, msg):
     try:
         await ws.send(json.dumps({"type": "lyrics_for", "title": track["title"],
                                   "artist": track["artist"], "lines": lines, "song_duration": song_len,
-                                  "id": lid, "status": "ok" if lines else "none"}))
+                                  "id": lid, "status": "ok" if lines else "none",
+                                  "videoId": str(msg.get("videoId") or "")}))
     except Exception:
         pass
 

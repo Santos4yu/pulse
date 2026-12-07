@@ -133,6 +133,7 @@ const READ_STATE = `(() => {
   return {
     title: m ? m.title : '', artist: m ? m.artist : '', album: m ? m.album : '', art,
     pos: el ? el.currentTime : 0,
+    at: performance.timeOrigin + performance.now(),
     dur: el && isFinite(el.duration) ? el.duration : 0,
     playing: el ? (!el.paused && !el.ended) : !!(ms && ms.playbackState === 'playing'),
     volume: el ? el.volume : 1,
@@ -220,21 +221,68 @@ const BEST_QUALITY = `(() => {
 let bestQuality = true;
 ipcMain.on('svc:bestQuality', (_e, on) => { bestQuality = !!on; });
 
-// What plays next (YouTube Music's queue).
-const READ_QUEUE = `(() => {
-  const q = document.querySelector('ytmusic-player-queue');
-  if (!q) return null;
-  const items = [...q.querySelectorAll('ytmusic-player-queue-item')];
-  const cur = items.findIndex((i) => i.hasAttribute('selected'));
-  return items.slice(Math.max(0, cur), Math.max(0, cur) + 40).map((i, k) => ({
-    index: Math.max(0, cur) + k,
-    current: k === 0 && cur >= 0,
-    title: ((i.querySelector('.song-title') || {}).textContent || '').trim(),
-    artist: ((i.querySelector('.byline') || {}).textContent || '').trim(),
-    art: (i.querySelector('img') || {}).src || null,
-    dur: ((i.querySelector('.duration') || {}).textContent || '').trim(),
-  }));
-})()`;
+// What plays next (YouTube Music's queue), one entry per song.
+const QUEUE_LIB = `// YouTube Music's queue, one entry per song. A song with a music video is a
+// wrapper holding two items (the song and its video, one of them hidden):
+// take the one playing, else the song. Automix (what plays after the queue)
+// follows the queue.
+function PULSE_ENTRIES() {
+  const q = document.querySelector('ytmusic-player-queue#queue') || document.querySelector('#queue') || document.querySelector('ytmusic-player-queue');
+  if (!q) return [];
+  const data = (el) => el.data || (el.__data && el.__data.data) || null;
+  const selected = (el) => el.hasAttribute('selected') || !!(data(el) && data(el).selected);
+  const entries = [];
+  const roots = [q.querySelector('#contents'), q.querySelector('#automix-contents')].filter(Boolean);
+  for (const root of roots) {
+    for (const c of root.children) {
+      const tag = c.tagName.toLowerCase();
+      if (tag === 'ytmusic-player-queue-item') entries.push({ el: c, alts: [c] });
+      else if (tag === 'ytmusic-playlist-panel-video-wrapper-renderer') {
+        const alts = [...c.querySelectorAll('ytmusic-player-queue-item')];
+        if (!alts.length) continue;
+        const prim = c.querySelector('#primary-renderer ytmusic-player-queue-item') || alts[0];
+        entries.push({ el: alts.find(selected) || prim, alts });
+      }
+    }
+  }
+  if (!entries.length) {   // the page is built differently: every item, repeats next to each other dropped
+    let last = '';
+    for (const el of q.querySelectorAll('ytmusic-player-queue-item')) {
+      const k = ((el.querySelector('.song-title') || {}).textContent || '') + '|' + ((el.querySelector('.byline') || {}).textContent || '');
+      if (k !== last) entries.push({ el, alts: [el] });
+      last = k;
+    }
+  }
+  return entries;
+}
+function PULSE_QUEUE() {
+  const data = (el) => el.data || (el.__data && el.__data.data) || null;
+  const runs = (r) => (r && r.runs ? r.runs.map((x) => x.text).join('') : '');
+  const p = document.querySelector('#movie_player');
+  let playing = '';
+  try { playing = (p && p.getVideoData && p.getVideoData().video_id) || ''; } catch {}
+  const entries = PULSE_ENTRIES();
+  const vid = (el) => (data(el) && data(el).videoId) || '';
+  let cur = playing ? entries.findIndex((e) => e.alts.some((a) => vid(a) === playing)) : -1;
+  if (cur < 0) cur = entries.findIndex((e) => e.alts.some((a) => a.hasAttribute('selected') || (data(a) && data(a).selected)));
+  return entries.slice(Math.max(0, cur), Math.max(0, cur) + 40).map((e, k) => {
+    const el = e.el, d = data(el) || {};
+    const thumbs = (d.thumbnail && d.thumbnail.thumbnails) || [];
+    const img = (el.querySelector('img') || {}).src || '';
+    const id = vid(el);
+    return {
+      index: Math.max(0, cur) + k,
+      current: k === 0 && cur >= 0,
+      videoId: id,
+      title: ((el.querySelector('.song-title') || {}).textContent || '').trim() || runs(d.title),
+      artist: ((el.querySelector('.byline') || {}).textContent || '').trim() || runs(d.shortBylineText || d.longBylineText),
+      art: (thumbs.length ? thumbs[thumbs.length - 1].url : '') || (/^https?:/.test(img) ? img : '') || (id ? 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg' : null),
+      dur: ((el.querySelector('.duration') || {}).textContent || '').trim() || runs(d.lengthText),
+    };
+  });
+}
+`;
+const READ_QUEUE = `(() => { ${QUEUE_LIB}; return PULSE_QUEUE(); })()`;
 
 function fullBounds() {
   const b = win.getContentBounds();
@@ -586,11 +634,9 @@ ipcMain.handle('companion:nudge', (_e, d) => (companion && companion.videoId && 
   : false));
 ipcMain.handle('companion:stop', () => stopCompanion().then(() => true));
 
-function startPolling() {
-  if (pollTimer) return;
-  pollTimer = setInterval(async () => {
-    if (!win || win.isDestroyed() || startPolling.busy) return;
-    startPolling.busy = true;
+// What the players are doing. Read every 0.3 s, and right away when a player
+// says something changed (a seek, pause, a new song loading).
+async function readStates() {
     const states = [];
     for (const [id, view] of Object.entries(views)) {
       try {
@@ -604,10 +650,37 @@ function startPolling() {
         if (s && s.title) states.push({ service: id, name: SERVICES[id].name, ...s });
       } catch { /* page still loading */ }
     }
-    startPolling.busy = false;
-    pollTick++;
     const pick = states.find((s) => s.playing) || states[0] || null;
-    ui.webContents.send('svc:state', pick);
+    if (ui && !ui.webContents.isDestroyed()) ui.webContents.send('svc:state', pick);
+    if (pick && pick.service === 'ytmusic' && pick.videoId && pick.videoId !== readStates.vid) {
+      readStates.vid = pick.videoId;
+      readQueue();                        // a new song: what plays next changed too
+    }
+    return pick;
+}
+function readQueue() {
+  if (!views.ytmusic) return;
+  views.ytmusic.webContents.executeJavaScript(READ_QUEUE, true)
+    .then((q) => ui.webContents.send('svc:queue', { service: 'ytmusic', items: q || [] })).catch(() => {});
+}
+function pokeStates() {
+  if (!win || win.isDestroyed() || !pollTimer) return;
+  clearTimeout(pokeStates.t);
+  if (startPolling.busy) { pokeStates.t = setTimeout(pokeStates, 40); return; }
+  startPolling.busy = true;
+  readStates().catch(() => {}).finally(() => { startPolling.busy = false; });
+}
+ipcMain.on('svc:poke', (e) => {
+  if (Object.values(views).some((v) => v.webContents === e.sender)) pokeStates();
+});
+function startPolling() {
+  if (pollTimer) return;
+  pollTimer = setInterval(async () => {
+    if (!win || win.isDestroyed() || startPolling.busy) return;
+    startPolling.busy = true;
+    let pick = null;
+    try { pick = await readStates(); } finally { startPolling.busy = false; }
+    pollTick++;
     if (preferVideo && views.ytmusic && pick && pick.service === 'ytmusic' && pick.playing && !pick.hasVideo && !pick.ad) {
       const k = `${pick.title}|${pick.artist}`;
       if (k !== autoVideoKey) { autoVideoKey = k; autoVideoTries = 0; }
@@ -623,10 +696,7 @@ function startPolling() {
       views.ytmusic.webContents.executeJavaScript(BEST_QUALITY, true)
         .then((q) => { if (q && q !== lastQualityLabel) { lastQualityLabel = q; ui.webContents.send('svc:quality', q); } }).catch(() => {});
     }
-    if (pick && pick.service === 'ytmusic' && (++queueTick % 7 === 0)) {
-      views.ytmusic.webContents.executeJavaScript(READ_QUEUE, true)
-        .then((q) => ui.webContents.send('svc:queue', { service: 'ytmusic', items: q || [] })).catch(() => {});
-    }
+    if (pick && pick.service === 'ytmusic' && (++queueTick % 7 === 0)) readQueue();
   }, 300);
 }
 
@@ -803,8 +873,9 @@ ipcMain.handle('svc:queuePlay', async (_e, id, index) => {
   const view = views[id];
   if (!view || id !== 'ytmusic') return false;
   return view.webContents.executeJavaScript(`(() => {
-    const items = [...document.querySelectorAll('ytmusic-player-queue ytmusic-player-queue-item')];
-    const it = items[${Number(index) || 0}];
+    ${QUEUE_LIB};
+    const e = PULSE_ENTRIES()[${Number(index) || 0}];
+    const it = e && e.el;
     if (!it) return false;
     const target = it.querySelector('ytmusic-play-button-renderer, .song-info, .song-title') || it;
     target.click();
@@ -816,9 +887,12 @@ ipcMain.handle('svc:seek', async (_e, id, seconds) => {
   const view = views[id];
   if (!view) return false;
   return view.webContents.executeJavaScript(`(() => {
+    const t = ${Math.max(0, Number(seconds) || 0)};
+    const p = document.querySelector('#movie_player');
+    if (p && typeof p.seekTo === 'function' && location.hostname === 'music.youtube.com') { p.seekTo(t, true); return true; }
     const el = window.__pulseMedia || document.querySelector('video, audio');
-    if (!el) return false; el.currentTime = ${Number(seconds) || 0}; return true;
-  })()`, true).catch(() => false);
+    if (!el) return false; el.currentTime = t; return true;
+  })()`, true).then((ok) => { setTimeout(pokeStates, 60); return ok; }).catch(() => false);
 });
 
 ipcMain.handle('svc:volume', async (_e, id, level) => {

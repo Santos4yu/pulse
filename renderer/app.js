@@ -69,6 +69,7 @@ function handle(msg) {
       chooseOrigin();
       break;
     case 'lyrics_for':
+      if (msg.videoId && inside.videoId && msg.videoId !== inside.videoId) break;   // for the version before a switch
       if (inside.track && msg.title === inside.track.title && msg.artist === inside.track.artist) {
         inside.lyrics = msg.lines; inside.lyricsStatus = msg.status || 'none';
         inside.songLen = msg.song_duration || 0; inside.lyricsId = msg.id || null;
@@ -107,7 +108,24 @@ window.pulse.svc.onState((s) => {
     : { title: tidyTitle(s.title, s.artist), artist: tidyArtist(s.artist), album: s.album || '', art: sharperArt(s.art), app: s.name };
   const changed = !sameSong(t, inside.track);
   inside.service = s.service;
-  inside.pos = s.pos; inside.dur = s.dur; inside.playing = s.playing; inside.at = performance.now();
+  const now = performance.now();
+  // the report says when the player read its time: count from then, not from when it arrived
+  const at = s.at ? Math.min(now, Math.max(now - 1000, s.at - performance.timeOrigin)) : now;
+  // just after a seek, a report already on its way still has the old time: skip it
+  const g = inside.seekGuard;
+  const stale = g && now < g.until && Math.abs(s.pos - (g.t + (s.playing ? (at - g.at) / 1000 : 0))) > 1.5;
+  if (g && !stale) inside.seekGuard = null;
+  if (!stale) { inside.pos = s.pos; inside.at = at; }
+  inside.dur = s.dur; inside.playing = s.playing;
+  // another recording started (the next song, or the switch to its music video):
+  // the time starts over, and its lyrics are asked for again
+  const vid = s.service === 'ytmusic' ? s.videoId || '' : '';
+  if (vid && inside.vid && vid !== inside.vid && !changed) {
+    inside.wantLyrics = !t.ad; inside.changedAt = now; inside.durSeen = -1;
+    if (origin === 'inside') { posClock.src = null; lyricIndex = -2; }
+  }
+  if (vid !== inside.vid) inside.vidAt = now;
+  inside.vid = vid;
   inside.hasVideo = !!s.hasVideo;
   if (s.palette && origin === 'inside') takePalette(s.palette);
   else if (origin === 'inside' && !s.hasVideo) setLyricColors(...coverPair);
@@ -117,19 +135,27 @@ window.pulse.svc.onState((s) => {
   if (changed) {
     inside.track = t;
     inside.lyrics = null; inside.lyricsStatus = t.ad ? 'idle' : 'loading';
-    inside.wantLyrics = !t.ad; inside.changedAt = performance.now(); inside.songLen = 0;
-    if (origin === 'inside') refresh();
+    inside.wantLyrics = !t.ad; inside.changedAt = now; inside.songLen = 0; inside.durSeen = -1;
+    inside.oldDur = inside.lastDur || 0; inside.oldVid = inside.lastVid || '';
+    if (origin === 'inside') { posClock.src = null; refresh(); }
   } else if (t.art && inside.track && !inside.track.art) {
     inside.track.art = t.art;
     if (origin === 'inside') refresh();
   }
-  // Ask for lyrics once the length is known (it's 0 for a moment when a song
-  // starts), so lyrics timed to this exact version (song or video) are found.
-  if (inside.wantLyrics && (s.dur > 0 || performance.now() - inside.changedAt > 4000)) {
-    inside.wantLyrics = false;
-    command('lyrics_for', { title: inside.track.title, artist: inside.track.artist, album: inside.track.album, duration: s.dur || 0,
-      videoId: s.service === 'ytmusic' ? s.videoId || '' : '' });
+  // Ask for lyrics once the new recording has loaded: the name changes a moment
+  // before the player swaps the audio, and until then it still reports the old
+  // song's length. Wait for a new track id (YouTube Music) or a new length, the
+  // same in two reports in a row, so lyrics timed to this exact version are found.
+  if (inside.wantLyrics) {
+    const loaded = s.dur > 0 && (vid ? vid !== inside.oldVid || now - inside.changedAt > 2500 : Math.abs(s.dur - inside.oldDur) > 0.5 || now - inside.changedAt > 2500);
+    const steady = loaded && Math.abs(s.dur - inside.durSeen) < 0.05;
+    inside.durSeen = s.dur;
+    if (steady || now - inside.changedAt > 5000) {
+      inside.wantLyrics = false;
+      command('lyrics_for', { title: inside.track.title, artist: inside.track.artist, album: inside.track.album, duration: s.dur || 0, videoId: vid });
+    }
   }
+  if (s.dur > 0) { inside.lastDur = s.dur; inside.lastVid = vid; }
   chooseOrigin();
 });
 
@@ -383,7 +409,7 @@ function renderHistory() {
       });
     }
     old.delete(key);
-    const cur = sameSong(h, shownTrack);
+    const cur = h.qi == null && sameSong(h, shownTrack);   // Up next never holds the playing song
     li.classList.toggle('current', cur);
     li.style.setProperty('--i', i);
     li.title = cur ? 'Playing now' : `Play on ${SOURCES[source].name}`;
@@ -932,7 +958,9 @@ function currentPosition() {
   const raw = Math.min(s.pos + (s.playing ? (now - s.at) / 1000 : 0), s.dur || Infinity);
   if (!s.playing) { posClock.src = null; return raw; }
   const pred = posClock.v + (now - posClock.at) / 1000;
-  const v = posClock.src !== s || Math.abs(pred - raw) > 0.4 ? raw : pred + (raw - pred) * 0.05;
+  const jump = posClock.src === s && Math.abs(pred - raw) > 0.4;
+  if (jump) lyricIndex = -2;
+  const v = posClock.src !== s || jump ? raw : pred + (raw - pred) * 0.05;
   posClock.src = s; posClock.v = v; posClock.at = now;
   return Math.min(v, s.dur || Infinity);
 }
@@ -992,6 +1020,8 @@ function seekTo(frac) {
   if (origin === 'inside' && inside.service) window.pulse.svc.seek(inside.service, t);
   else command('seek', { position: t });
   src.pos = t; src.at = performance.now();
+  if (src === inside) inside.seekGuard = { t, at: src.at, until: src.at + 1500 };
+  posClock.src = null;
   lyricIndex = -2;
   if (compKey) compSync.reset();
 }
@@ -2135,7 +2165,16 @@ function histModeNow() {
 function histRows() {
   if (histModeNow() !== 'next') return history;
   const i = queueItems.findIndex((q) => q.current);
-  return queueItems.slice(i + 1, i + 1 + HISTORY_MAX).map((q) => ({ title: tidyTitle(q.title, q.artist), artist: tidyArtist(q.artist), art: q.art, qi: q.index }));
+  const seen = new Set(shownTrack ? [`${shownTrack.title}\u0000${shownTrack.artist}`.toLowerCase()] : []);
+  const rows = [];
+  for (const q of queueItems.slice(i + 1)) {
+    const r = { title: tidyTitle(q.title, q.artist), artist: tidyArtist(q.artist), art: q.art, qi: q.index };
+    const k = `${r.title}\u0000${r.artist}`.toLowerCase();
+    if (!r.title || seen.has(k)) continue;
+    seen.add(k); rows.push(r);
+    if (rows.length >= HISTORY_MAX) break;
+  }
+  return rows;
 }
 $('h-txt').addEventListener('click', () => {
   if (!body.classList.contains('theme-clear')) return;
