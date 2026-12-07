@@ -36,6 +36,12 @@
       <symbol id="i-addpl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h12M3 11h12M3 16h7"/><circle cx="17.5" cy="16.5" r="4.5"/><path d="M17.5 14.5v4M15.5 16.5h4"/></symbol>
       <symbol id="i-list" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h13M3 12h13M3 18h9"/><path d="M19 15v6M16 18h6"/></symbol>
       <symbol id="i-back" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+      <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 5.1A10.4 10.4 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-2.6 3.4M6.6 6.6A17.3 17.3 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M2 2l20 20"/></symbol>
+      <symbol id="i-collapse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3M21 8h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3M16 21v-3a2 2 0 0 1 2-2h3"/></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.9" fill="currentColor"/><circle cx="12" cy="12" r="1.9" fill="currentColor"/><circle cx="19" cy="12" r="1.9" fill="currentColor"/></symbol>
+      <symbol id="i-eq" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1.5 14h5M9.5 8h5M17.5 16h5"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
 
       <!-- service marks -->
@@ -71,7 +77,7 @@
     <div class="h-head">
       <svg class="ic"><use href="#i-history"/></svg>
       <img id="h-cover" alt="" hidden />
-      <div class="h-txt"><div class="h-title">Continue Playing</div><div class="h-sub" id="h-sub">Recently played</div></div>
+      <div class="h-txt" id="h-txt"><div class="h-title">Continue Playing<svg class="h-chev clear-only"><use href="#i-chev"/></svg></div><div class="h-sub" id="h-sub">Recently played</div></div>
       <button id="h-refresh" class="h-btn" title="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <ul id="history-list"></ul>
@@ -131,6 +137,16 @@
 
   <!-- bottom: pill player -->
   <footer id="bar">
+    <div id="c-l1" class="clear-only">
+      <button id="eye-btn" class="ctl small clear-btn" title="Music video behind Pulse (V)"><svg><use id="eye-icon" href="#i-eye"/></svg></button>
+      <button id="ol-btn" class="ol-pill ol-open clear-btn" title="Other timings of this song's lyrics, and lyric timing"><svg><use href="#i-search"/></svg><span>Other lyrics</span></button>
+    </div>
+    <div id="c-r1" class="clear-only">
+      <button class="ctl small clear-btn" data-proxy="search-btn" title="Search (Ctrl+K)"><svg><use href="#i-search"/></svg></button>
+      <button class="ctl small clear-btn" data-proxy="page-btn" title="Open the service's page (sign in, playlists, library)"><svg><use href="#i-window"/></svg></button>
+      <button class="ctl small clear-btn" data-proxy="full-btn" id="c-full" title="Full screen (F11)"><svg><use id="c-full-icon" href="#i-expand"/></svg></button>
+    </div>
+    <button id="more-btn" class="ctl small clear-only clear-btn" title="More: shuffle, add to a playlist, up next, lyric style"><svg><use href="#i-more"/></svg></button>
     <button id="src-btn" class="src-btn" title="Where songs play"><svg><use id="src-icon" href="#s-ytmusic"/></svg><svg class="chev"><use href="#i-chev"/></svg></button>
     <div id="controls">
       <button data-cmd="shuffle" id="shuffle-btn" class="ctl small" title="Shuffle"><svg><use href="#i-shuffle"/></svg></button>
@@ -163,6 +179,8 @@
       <button id="queue-btn" class="ctl small sec" title="Up next (Q)"><svg><use href="#i-list"/></svg></button>
       <button id="lyrics-btn" class="ctl small on sec" title="Big lyrics on / off"><svg><use href="#i-lyrics"/></svg></button>
       <button id="more-hint" class="ctl small" tabindex="-1" aria-hidden="true" title="More"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="19" cy="12" r="1.8" fill="currentColor"/></svg></button>
+      <button id="eq-btn" class="ctl small clear-only clear-btn" title="Settings"><svg><use href="#i-eq"/></svg></button>
+      <button id="moon-btn" class="ctl small clear-only clear-btn" title="Sleep timer"><svg><use href="#i-moon"/></svg></button>
       <div id="settings-wrap" class="sec">
         <button id="settings-btn" class="ctl small" title="Settings"><svg><use href="#i-settings"/></svg></button>
       </div>
@@ -213,6 +231,10 @@
     <div class="muted small hint">The cover of the song that is playing, flowing behind Pulse. Still keeps it from moving.</div>
     <div class="menu-sub">Lyrics</div>
     <button class="menu-btn ls-open" id="opt-lstyle">Lyric style <b id="opt-lstyle-name">Poster</b><span class="muted small">Change ›</span></button>
+    <label class="row"><input type="checkbox" id="opt-autosync" /> Match lyrics to the singing (Pulse listens to the song)</label>
+    <div class="timing-row"><span>Speaker delay</span><button class="ol-step" data-delay="-0.05" title="Lyrics earlier">−</button><b id="opt-delay" title="Double-click: automatic">Auto</b><button class="ol-step" data-delay="0.05" title="Lyrics later">+</button></div>
+    <button class="menu-btn ol-open" id="opt-other">Other lyrics for this song…</button>
+    <div class="muted small hint">Lyrics early on every song? Turn the speaker delay up a little. Bluetooth headphones are set for you. For one song, use <kbd>[</kbd> and <kbd>]</kbd>.</div>
     <div class="menu-sub">Screen glow</div>
     <label class="row"><input type="checkbox" id="opt-edge" /> Glow around my screen edges</label>
     <div class="seg" id="opt-edgepos">
@@ -233,6 +255,32 @@
   <div id="ls-picker" class="glass menu hidden">
     <div class="menu-head">Lyric style <span class="muted small">· right-click the lyrics button to open this</span></div>
     <div id="ls-grid"></div>
+  </div>
+
+  <!-- more (Clear layout) -->
+  <div id="more-menu" class="glass menu hidden">
+    <button data-more="shuffle"><svg><use href="#i-shuffle"/></svg><span>Shuffle</span><b class="st" id="more-shuffle"></b></button>
+    <button data-more="addpl"><svg><use href="#i-addpl"/></svg><span>Add to a playlist</span></button>
+    <button data-more="queue"><svg><use href="#i-list"/></svg><span>Up next</span></button>
+    <button data-more="lstyle"><svg><use href="#i-lyrics"/></svg><span>Lyric style</span></button>
+    <button data-more="settings"><svg><use href="#i-settings"/></svg><span>Settings</span></button>
+  </div>
+
+  <!-- sleep timer -->
+  <div id="sleep-menu" class="glass menu hidden">
+    <div class="menu-head">Sleep timer</div>
+    <div class="seg" id="sleep-opts"><button data-sleep="0">Off</button><button data-sleep="15">15 min</button><button data-sleep="30">30 min</button><button data-sleep="60">1 hour</button><button data-sleep="-1">End of song</button></div>
+    <div id="sleep-left" class="muted small"></div>
+  </div>
+
+  <!-- other lyrics: other timings of the same song -->
+  <div id="ol-menu" class="glass menu hidden">
+    <div class="menu-head">Other lyrics</div>
+    <div id="ol-song" class="muted small"></div>
+    <div class="timing-row"><span>Timing for this song</span><button class="ol-step" data-ol="-0.1" title="Earlier ( [ key )">−</button><b id="ol-off">On time</b><button class="ol-step" data-ol="0.1" title="Later ( ] key )">+</button></div>
+    <div id="ol-sync" class="muted small"></div>
+    <ul id="ol-list"></ul>
+    <div id="ol-msg" class="muted small"></div>
   </div>
 
   <!-- add to playlist -->

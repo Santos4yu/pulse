@@ -59,7 +59,9 @@ function handle(msg) {
       break;
     case 'lyrics':
       outside.lyrics = msg.lines; outside.lyricsStatus = msg.status || 'none';
+      outside.songLen = msg.song_duration || 0; outside.lyricsId = msg.id || null;
       if (origin === 'outside') showLyrics(outside);
+      usePickedLyrics(outside);
       break;
     case 'position':
       outside.pos = msg.position; outside.dur = msg.duration || outside.dur;
@@ -69,15 +71,20 @@ function handle(msg) {
     case 'lyrics_for':
       if (inside.track && msg.title === inside.track.title && msg.artist === inside.track.artist) {
         inside.lyrics = msg.lines; inside.lyricsStatus = msg.status || 'none';
-        inside.songLen = msg.song_duration || 0;
+        inside.songLen = msg.song_duration || 0; inside.lyricsId = msg.id || null;
         if (origin === 'inside') showLyrics(inside);
+        usePickedLyrics(inside);
       }
       break;
+    case 'lyrics_options': showLyricOptions(msg); break;
+    case 'lyrics_pick': takePickedLyrics(msg); break;
+    case 'audio_out': audioOut = { name: msg.name || '', bt: !!msg.bt }; showTiming(); break;
     case 'beat':
       incoming = msg.level; mids = msg.mids || 0;
       if (msg.ts && compKey) compSync.hear(msg.ts, msg.e);
       if (msg.beat) kick = 1;
       if (msg.v && (msg.vf || 0) > 0.55) vocalAt = performance.now();
+      if (typeof msg.vp === 'number') syncHear(msg.vp);
       break;
     case 'search': onSearchResults(msg); break;
     case 'artist': showArtistPage(msg); break;
@@ -351,7 +358,8 @@ function renderHistory() {
   const list = $('history-list');
   const old = new Map([...list.children].map((li) => [li.dataset.key, li]));
   const before = new Map([...old].map(([k, li]) => [k, li.getBoundingClientRect().top]));
-  const rows = history.map((h, i) => {
+  const src = histRows();
+  const rows = src.map((h, i) => {
     const key = `${h.title}\u0000${h.artist}`;
     let li = old.get(key);
     if (li && li.dataset.art !== (h.art || '')) { li.remove(); li = null; }
@@ -370,7 +378,7 @@ function renderHistory() {
         if (li.classList.contains('current')) return;
         li.classList.add('picked');
         setTimeout(() => li.classList.remove('picked'), 500);
-        playSong(h);
+        if (h.qi != null) window.pulse.svc.queuePlay('ytmusic', h.qi); else playSong(h);
       });
     }
     old.delete(key);
@@ -389,8 +397,11 @@ function renderHistory() {
     if (was == null) li.animate([{ opacity: 0, translate: '-24px 0' }, { opacity: 1, translate: '0 0' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
     else if (Math.abs(was - now) > 1) li.animate([{ translate: `0 ${was - now}px` }, { translate: '0 0' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' });
   });
-  $('history-empty').classList.toggle('hidden', history.length > 0);
-  $('h-sub').textContent = history.length ? `Recently played · ${history.length}` : 'Recently played';
+  $('history-empty').classList.toggle('hidden', src.length > 0);
+  const nextMode = src !== history;
+  $('history').classList.toggle('mode-next', nextMode);
+  $('h-sub').textContent = nextMode ? `Up next after “${shownTrack ? shownTrack.title : 'this song'}”`
+    : history.length ? `Recently played · ${history.length}` : 'Recently played';
   // the playing song's cover sits next to the heading (the clock icon otherwise)
   const hc = $('h-cover'), art = shownTrack && !shownTrack.ad && shownTrack.art ? hiRes(shownTrack.art) : '';
   if (hc.dataset.src !== art) { hc.dataset.src = art; if (art) hc.src = art; }
@@ -658,7 +669,7 @@ function singAlong(p) {
     const len = Math.max(0.12, (k.to - k.from) * span);
     if (!k.lit && waiting) {
       waiting = false;                                // words light in order, one at a time
-      if (onset && p >= est - 0.08) {                 // the singer starts this word (maybe a bit early)
+      if (onset && p >= est - 0.03) {                 // the singer starts this word
         vocalUsed = vocalAt; onset = false;
         nudge(p - est);
         lightWord(k, p); lineState.last = null;
@@ -861,21 +872,39 @@ function highlightLine(i) {
 
 // Lyrics are timed to the song. A music video is often longer (an intro before
 // the song starts), so shift them by the difference; [ and ] fine-tune it.
+// Where the lyrics sit against the song: the intro of a music video, what
+// listening to the singing found (auto-sync), your own nudge for this song,
+// and the delay of the speakers (Bluetooth is about a fifth of a second late).
+const lyrKey = (t) => `${t.title}\u0000${t.artist}`;
+let audioOut = { name: '', bt: false };
+function introOffset(s) {
+  return s.songLen && s.dur && s.dur - s.songLen > 4 && s.dur - s.songLen < 90 && s === inside ? s.dur - s.songLen : 0;
+}
+function manualOffset(t) { return Number(localStorage.getItem(`pulse.offset.${lyrKey(t)}`)) || 0; }
+function lyricDelay() {
+  const v = localStorage.getItem('pulse.lyrdelay');
+  return v != null && v !== '' ? Number(v) || 0 : audioOut.bt ? 0.18 : 0;
+}
+// the lyrics' place against what is playing (no speaker delay: that is where the helper hears it)
+function contentOffset() {
+  const s = current();
+  if (!s.track) return 0;
+  return introOffset(s) + manualOffset(s.track) + syncShift(s.track);
+}
 function lyricOffset() {
   const s = current();
   if (!s.track) return 0;
-  const manual = Number(localStorage.getItem(`pulse.offset.${s.track.title}\u0000${s.track.artist}`)) || 0;
-  let auto = 0;
-  if (s === inside && inside.songLen && inside.dur && inside.dur - inside.songLen > 4 && inside.dur - inside.songLen < 90) auto = inside.dur - inside.songLen;
-  return auto + manual;
+  return contentOffset() + lyricDelay();
 }
 function nudgeLyrics(d) {
   const s = current();
   if (!s.track) return;
-  const key = `pulse.offset.${s.track.title}\u0000${s.track.artist}`;
+  const key = `pulse.offset.${lyrKey(s.track)}`;
   const v = Math.round(((Number(localStorage.getItem(key)) || 0) + d) * 10) / 10;
   localStorage.setItem(key, String(v));
+  sync.locked = true;                 // you set it by ear: listening stops moving it
   lyricIndex = -2;
+  showTiming();
   toast(`Lyrics ${v === 0 ? 'back on time' : v > 0 ? `${v}s later` : `${-v}s earlier`}  ·  [ and ] to adjust`);
 }
 
@@ -984,6 +1013,12 @@ function openOverlay(name) {
     if (!searchBox.value.trim()) runSearch('');      // your playlists
   } else if (name === 'src') {
     $('src-menu').classList.remove('hidden');
+  } else if (name === 'ol') {
+    $('ol-menu').classList.remove('hidden');
+  } else if (name === 'more') {
+    $('more-menu').classList.remove('hidden');
+  } else if (name === 'sleep') {
+    $('sleep-menu').classList.remove('hidden');
   } else if (name === 'lstyle') {
     $('ls-picker').classList.remove('hidden');
     playPreviews();
@@ -1003,13 +1038,16 @@ function closeOverlay() {
   $('settings').classList.add('hidden');
   $('pl-menu').classList.add('hidden');
   $('ls-picker').classList.add('hidden');
+  $('ol-menu').classList.add('hidden');
+  $('more-menu').classList.add('hidden');
+  $('sleep-menu').classList.add('hidden');
   searchBox.blur();
   overlay = null;
   syncPage();
 }
 document.addEventListener('mousedown', (e) => {
   if (!overlay || overlay === 'search') return;
-  if (!e.target.closest('#src-menu, #settings, #src-btn, #settings-btn, #pl-menu, #addpl-btn, #ls-picker')) closeOverlay();
+  if (!e.target.closest('#src-menu, #settings, #src-btn, #settings-btn, #pl-menu, #addpl-btn, #ls-picker, #ol-menu, .ol-open, #more-menu, #sleep-menu, .clear-btn')) closeOverlay();
 });
 
 // --------------------------------------------------------------- sources
@@ -1120,7 +1158,7 @@ function frame() {
     const nextT = lyricLines && lyricLines.length ? (lyricIndex < 0 ? lyricLines[0].t : lyricLines[lyricIndex + 1] && !(lyricLines[lyricIndex].text || '').trim() ? lyricLines[lyricIndex + 1].t : null) : null;
     // pauses: once a line has been sung and the next one is a while away, clear
     // the screen instead of leaving old words up
-    let rest = nextT != null && nextT - (lp + LYRIC_LEAD) > 2;
+    let rest = nextT != null && nextT - (lp + LYRIC_LEAD) > 1.2;
     if (!rest && lyricLines && lyricIndex >= 0) {
       const ln = lyricLines[lyricIndex], nx = lyricLines[lyricIndex + 1];
       const doneAt = ln.t + lineSpan(lyricIndex) + 1.1;
@@ -1427,6 +1465,7 @@ function renderQueue() {
   });
   $('queue-empty').classList.toggle('hidden', queueItems.length > 0);
   $('q-sub').textContent = queueItems.length > 1 ? `${queueItems.length - 1} songs after this one` : '';
+  renderHistory();     // the Clear layout's list can show these
 }
 $('queue-btn').addEventListener('click', () => setQueue(!queueOpen));
 $('queue-close').addEventListener('click', () => setQueue(false));
@@ -1664,10 +1703,213 @@ document.querySelectorAll('#opt-bgmotion button').forEach((b) => b.addEventListe
 setClock(clockStyle);
 document.querySelectorAll('#opt-bgmotion button').forEach((b) => b.classList.toggle('on', b.dataset.v === bgMotion()));
 
+// ---------------------------------------------------------------- auto-sync
+// Lyrics sites are timed by hand, and now and then to a different cut of the
+// song (a music video with an intro, a radio edit). The helper hears how much
+// singing there is right now (the voice in the middle of the mix). Pulse lines
+// the sung parts of the lyrics up against that, and when they are clearly off
+// (half a second or more, with one clear answer) it moves them to match.
+const sync = { key: '', sum: null, cnt: null, heard: 0, at: 0, locked: false, fixes: 0, rev: 0 };
+const autoSyncOn = () => localStorage.getItem('pulse.autosync') !== 'off';
+let syncMemo = { k: '', v: 0 };
+function syncShift(t) {
+  if (!autoSyncOn()) return 0;
+  const s = current();
+  const k = `${lyrKey(t)}|${s.lyricsId || ''}|${sync.rev}`;
+  if (syncMemo.k !== k) {
+    let v = 0;
+    try { const o = JSON.parse(localStorage.getItem(`pulse.sync.${lyrKey(t)}`) || 'null'); if (o && o.id === (s.lyricsId || null)) v = Number(o.v) || 0; } catch {}
+    syncMemo = { k, v };
+  }
+  return syncMemo.v;
+}
+function syncHear(vp) {
+  const s = current();
+  if (!s.track || !s.playing || !lyricLines || lyricLines.length < 4 || !autoSyncOn()) return;
+  const key = lyrKey(s.track);
+  if (sync.key !== key || !sync.sum) {
+    const n = Math.ceil((s.dur > 0 ? s.dur : 600) * 10) + 20;
+    Object.assign(sync, { key, sum: new Float32Array(n), cnt: new Uint8Array(n), heard: 0, at: performance.now(), locked: !!manualOffset(s.track), fixes: 0 });
+  }
+  if (sync.locked) return;
+  const b = Math.floor((currentPosition() - 0.05) * 10);
+  if (b < 0 || b >= sync.sum.length) return;
+  if (sync.cnt[b] < 255) { if (!sync.cnt[b]) sync.heard++; sync.sum[b] += vp; sync.cnt[b]++; }
+  const now = performance.now();
+  if (now - sync.at > 2500) { sync.at = now; syncCheck(s); }
+}
+// 1 while a line is being sung, per tenth of a second of the lyrics
+function sungMask(lines) {
+  const n = Math.ceil((lines[lines.length - 1].t + 8) * 10) + 1;
+  const m = new Uint8Array(Math.max(1, n));
+  for (let i = 0; i < lines.length; i++) {
+    if (!(lines[i].text || '').trim()) continue;
+    const a = lines[i].t, nx = lines[i + 1] ? lines[i + 1].t : a + 5;
+    const b = Math.min(a + lineSpan(i) + 0.3, nx - 0.05);
+    for (let k = Math.max(0, Math.floor(a * 10)); k < Math.min(n, Math.ceil(b * 10)); k++) m[k] = 1;
+  }
+  return m;
+}
+function syncScan(base) {
+  // what was heard, smoothed a little, loud spikes clipped
+  const idx = [], raw = [];
+  for (let b = 0; b < sync.sum.length; b++) if (sync.cnt[b]) { idx.push(b); raw.push(sync.sum[b] / sync.cnt[b]); }
+  const n = raw.length;
+  const sm = raw.map((v, i) => { let t = v, c = 1; if (i > 0 && idx[i - 1] === idx[i] - 1) { t += raw[i - 1]; c++; } if (i < n - 1 && idx[i + 1] === idx[i] + 1) { t += raw[i + 1]; c++; } return t / c; });
+  const cap = [...sm].sort((a, b) => a - b)[Math.floor(n * 0.97)] || 0;
+  const v = sm.map((x) => Math.min(x, cap));
+  const total = v.reduce((a, b) => a + b, 0), mean = total / n;
+  const sd = Math.sqrt(v.reduce((a, b) => a + (b - mean) * (b - mean), 0) / n);
+  const m = sungMask(lyricLines);
+  // how well "singing now" follows "a line is being sung", with the lyrics moved by d
+  const corr = (d) => {
+    let n1 = 0, s1 = 0;
+    const off = Math.round((base + d) * 10);
+    for (let i = 0; i < n; i++) { const k = idx[i] - off; if (k >= 0 && k < m.length && m[k]) { n1++; s1 += v[i]; } }
+    if (n1 < 30 || n - n1 < 30 || sd < 1e-5) return -1;
+    const p = n1 / n;
+    return (s1 / n1 - (total - s1) / (n - n1)) * Math.sqrt(p * (1 - p)) / sd;
+  };
+  const rs = [];
+  for (let k = -80; k <= 120; k++) rs.push([k / 10, corr(k / 10)]);
+  return { rs, r0: corr(0) };
+}
+function syncCheck(s) {
+  if (sync.heard < 250) return;                                   // 25 s of the song heard
+  if (sync.heard > 1100 || sync.fixes >= 2) { sync.locked = true; return; }
+  const { rs, r0 } = syncScan(contentOffset());
+  if (r0 <= -1) return;          // not enough of the lyrics' singing heard yet to judge
+  let best = -1, bd = 0;
+  for (const [d, r] of rs) if (r > best) { best = r; bd = d; }
+  let rival = -1;
+  for (const [d, r] of rs) if (Math.abs(d - bd) >= 1.5 && r > rival) rival = r;
+  if (Math.abs(bd) < 0.5 || best < 0.22 || best - r0 < 0.08 || best - rival < 0.04) return;
+  const key = `pulse.sync.${lyrKey(s.track)}`;
+  let prev = 0;
+  try { const o = JSON.parse(localStorage.getItem(key) || 'null'); if (o && o.id === (s.lyricsId || null)) prev = Number(o.v) || 0; } catch {}
+  const v = Math.round((prev + bd) * 10) / 10;
+  localStorage.setItem(key, JSON.stringify({ id: s.lyricsId || null, v }));
+  sync.rev++; sync.fixes++; lyricIndex = -2;
+  showTiming();
+  toast(`Lyrics matched to the singing · moved ${Math.abs(bd).toFixed(1)}s ${bd > 0 ? 'later' : 'earlier'}`);
+}
+
+// ------------------------------------------------------------- other lyrics
+// lrclib often has a song timed by several people, or timed to another cut of
+// it. "Other lyrics" lists them with how each one's timing differs from the
+// lyrics on screen; the one you pick is remembered for the song.
+let olFor = null;
+const normText = (t) => (t || '').toLowerCase().replace(/[^a-z0-9À-ɏ]+/g, ' ').trim();
+function shiftBetween(a, b) {   // how much later b is timed than a (median over the lines both have)
+  const seen = new Map(), used = new Map(), d = [];
+  for (const l of a) { const k = normText(l.text); if (k) { if (!seen.has(k)) seen.set(k, []); seen.get(k).push(l.t); } }
+  for (const l of b) {
+    const k = normText(l.text); if (!k || !seen.has(k)) continue;
+    const n = used.get(k) || 0; used.set(k, n + 1);
+    if (n < seen.get(k).length) d.push(l.t - seen.get(k)[n]);
+  }
+  if (d.length < 4) return null;
+  d.sort((x, y) => x - y);
+  return d[d.length >> 1];
+}
+function openOtherLyrics() {
+  const s = current();
+  openOverlay('ol');
+  $('ol-list').innerHTML = '';
+  showTiming();
+  if (!s.track) { $('ol-song').textContent = ''; $('ol-msg').textContent = 'Play a song first.'; return; }
+  olFor = lyrKey(s.track);
+  $('ol-song').textContent = `${s.track.title} · ${s.track.artist}`;
+  $('ol-msg').textContent = 'Looking for other versions…';
+  if (!command('lyrics_options', { title: s.track.title, artist: s.track.artist, duration: s.dur || 0 })) $('ol-msg').textContent = 'Lyrics aren’t connected right now.';
+}
+function showLyricOptions(msg) {
+  const s = current();
+  if (overlay !== 'ol' || !s.track || olFor !== lyrKey(s.track) || msg.title !== s.track.title) return;
+  const list = $('ol-list');
+  list.innerHTML = '';
+  const cur = s.lyrics || [];
+  // the lyrics on screen first, then versions that are actually timed differently
+  const shown = cur.length ? [{ id: s.lyricsId, name: s.track.title, artist: s.track.artist, album: '', duration: s.songLen || 0, lines: cur, sh: 0 }] : [];
+  for (const o of msg.options || []) {
+    if (o.id === s.lyricsId) { if (shown[0]) shown[0].album = o.album; continue; }
+    const sh = cur.length ? shiftBetween(cur, o.lines) : null;
+    // the same timing as one already listed (copies on compilations): picking it would change nothing
+    if (shown.some((x) => Math.abs((x.duration || o.duration) - o.duration) <= 1.5 && x.sh != null && sh != null && Math.abs(x.sh - sh) < 0.12)) continue;
+    shown.push({ ...o, sh });
+  }
+  $('ol-msg').textContent = shown.length > 1 ? '' : msg.error ? 'Couldn’t reach the lyrics site.' : 'No other timings of this song.';
+  if (!shown.length) return;
+  for (const o of shown.slice(0, 12)) {
+    const li = document.createElement('li');
+    const using = o.id === s.lyricsId;
+    li.classList.toggle('on', using);
+    const t = document.createElement('div'); t.className = 't'; t.textContent = `${o.name || s.track.title} · ${o.artist || ''}`;
+    const a = document.createElement('div'); a.className = 'a';
+    const when = using ? 'on screen now' : o.sh == null ? 'different words' : Math.abs(o.sh) < 0.08 ? 'same timing' : `${Math.abs(o.sh).toFixed(1)}s ${o.sh > 0 ? 'later' : 'earlier'}`;
+    a.textContent = [fmt(o.duration), when, o.album].filter(Boolean).join('  ·  ');
+    const ck = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); ck.setAttribute('class', 'ck');
+    const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-check'); ck.appendChild(u);
+    const meta = document.createElement('div'); meta.className = 'meta'; meta.append(t, a);
+    li.append(meta, ck);
+    li.title = using ? 'These are on screen' : 'Use these lyrics for this song';
+    li.addEventListener('click', () => {
+      if (using) return;
+      takePickedLyrics({ title: s.track.title, artist: s.track.artist, id: o.id, lines: o.lines, song_duration: o.duration }, true);
+      closeOverlay();
+    });
+    list.appendChild(li);
+  }
+}
+function takePickedLyrics(msg, chosen) {
+  if (!msg.lines || !msg.lines.length) return;
+  for (const s of [inside, outside]) {
+    if (!s.track || s.track.title !== msg.title || s.track.artist !== msg.artist) continue;
+    s.lyrics = msg.lines; s.lyricsStatus = 'ok'; s.lyricsId = msg.id;
+    if (msg.song_duration) s.songLen = msg.song_duration;
+    if (chosen) localStorage.setItem(`pulse.lyrpick.${lyrKey(s.track)}`, String(msg.id));
+    if (s === current()) { showLyrics(s); sync.locked = !!manualOffset(s.track); sync.fixes = 0; sync.rev++; showTiming(); }
+  }
+  if (chosen) toast('Using these lyrics for this song');
+}
+function usePickedLyrics(s) {
+  if (!s.track) return;
+  const id = Number(localStorage.getItem(`pulse.lyrpick.${lyrKey(s.track)}`)) || 0;
+  if (id && id !== s.lyricsId) command('lyrics_pick', { id, title: s.track.title, artist: s.track.artist });
+}
+
+// timing controls: this song (Other lyrics) and the speakers (Settings)
+const secs = (v) => (Math.abs(v) < 0.05 ? 'On time' : `${Math.abs(v).toFixed(Math.abs(v) < 1 ? 2 : 1).replace(/0$/, '')}s ${v > 0 ? 'later' : 'earlier'}`);
+function showTiming() {
+  const s = current();
+  const t = s.track;
+  if ($('ol-off')) $('ol-off').textContent = t ? secs(manualOffset(t)) : 'On time';
+  if ($('ol-sync')) {
+    const v = t ? syncShift(t) : 0, intro = t ? introOffset(s) : 0;
+    $('ol-sync').textContent = [
+      intro ? `Music video: the song starts ${intro.toFixed(1)}s in` : '',
+      v ? `Matched to the singing: ${Math.abs(v).toFixed(1)}s ${v > 0 ? 'later' : 'earlier'}` : autoSyncOn() ? 'Pulse listens to the singing and lines the lyrics up when they are off.' : '',
+    ].filter(Boolean).join(' · ');
+  }
+  const set = localStorage.getItem('pulse.lyrdelay');
+  if ($('opt-delay')) $('opt-delay').textContent = set != null && set !== '' ? secs(Number(set) || 0) : audioOut.bt ? 'Auto · 0.18s (Bluetooth)' : 'Auto · none';
+  if ($('opt-autosync')) $('opt-autosync').checked = autoSyncOn();
+}
+document.querySelectorAll('[data-ol]').forEach((b) => b.addEventListener('click', () => nudgeLyrics(Number(b.dataset.ol))));
+document.querySelectorAll('[data-delay]').forEach((b) => b.addEventListener('click', () => {
+  const v = Math.max(-1, Math.min(1.5, Math.round((lyricDelay() + Number(b.dataset.delay)) * 100) / 100));
+  localStorage.setItem('pulse.lyrdelay', String(v));
+  lyricIndex = -2; showTiming();
+}));
+$('opt-delay').addEventListener('dblclick', () => { localStorage.removeItem('pulse.lyrdelay'); showTiming(); toast('Speaker delay: automatic'); });
+$('opt-autosync').addEventListener('change', (e) => { localStorage.setItem('pulse.autosync', e.target.checked ? 'on' : 'off'); sync.rev++; lyricIndex = -2; showTiming(); });
+$('opt-other').addEventListener('click', openOtherLyrics);
+showTiming();
+
 // ---------------------------------------------------------------- layouts
 // A layout is a look (Crystal, Frosted, ...) plus the lyric style and the
 // main switches. The built-in looks are listed first; layouts you save follow.
-const LOOKS = { crystal: 'Crystal', frosted: 'Frosted', deck: 'Deck', stage: 'Stage', float: 'Float', pocket: 'Pocket' };
+const LOOKS = { clear: 'Clear', crystal: 'Crystal', frosted: 'Frosted', deck: 'Deck', stage: 'Stage', float: 'Float', pocket: 'Pocket' };
 const LAYOUT_SWITCHES = ['opt-showcase', 'opt-trails', 'opt-cursor', 'opt-videobg'];
 let savedLayouts = [];
 try { savedLayouts = JSON.parse(localStorage.getItem('pulse.layouts') || '[]').filter((l) => l && l.name && LOOKS[l.look]); } catch { savedLayouts = []; }
@@ -1700,7 +1942,7 @@ function selectLayout(key) {
   activeLayout = key;
   localStorage.setItem('pulse.layout', key);
   if (key.startsWith('u:')) { const l = savedLayouts.find((x) => `u:${x.name}` === key); if (l) applyLayout(l); }
-  else setLook(key);
+  else { setLook(key); if (key === 'clear') CLEAR_SETUP(); }
   renderLayouts();
 }
 function renderLayouts() {
@@ -1743,6 +1985,112 @@ $('lay-save').addEventListener('click', () => {
 $('lay-name').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('lay-save').click(); });
 setLook(localStorage.getItem('pulse.look') || 'crystal');
 renderLayouts();
+
+// ---------------------------------------------------------------- Clear layout
+// Everything floats on the picture: the clock on top, the list turned in 3D
+// on the left, the cover tilted beside the lyrics, and three clean rows at the
+// bottom (song + tools, the timeline, the controls). No glass dock.
+const CLEAR_SETUP = () => {
+  const on = (id) => { const b = $(id); if (b && !b.checked) { b.checked = true; b.dispatchEvent(new Event('change')); } };
+  on('opt-showcase'); on('opt-trails');
+  if (LYRIC_STYLES[lstyle] && LYRIC_STYLES[lstyle].layout === 'rows') setLyricStyle('sweep');   // one clean line beside the cover
+};
+document.querySelectorAll('[data-proxy]').forEach((b) => b.addEventListener('click', () => $(b.dataset.proxy).click()));
+function showEye() {
+  $('eye-icon').setAttribute('href', videoBg ? '#i-eye' : '#i-eye-off');
+  $('eye-btn').classList.toggle('on', videoBg);
+}
+$('eye-btn').addEventListener('click', () => { $('opt-videobg').click(); toast(videoBg ? 'Music video on' : 'Music video off'); });
+$('opt-videobg').addEventListener('change', () => setTimeout(showEye, 0));
+showEye();
+$('ol-btn').addEventListener('click', () => (overlay === 'ol' ? closeOverlay() : openOtherLyrics()));
+$('eq-btn').addEventListener('click', () => $('settings-btn').click());
+$('more-btn').addEventListener('click', () => {
+  if (overlay === 'more') return closeOverlay();
+  openOverlay('more');
+  $('more-shuffle').textContent = origin === 'inside' && inside.shuffle ? 'On' : '';
+});
+document.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
+  const v = b.dataset.more;
+  if (v === 'shuffle') { control('shuffle'); setTimeout(() => { $('more-shuffle').textContent = origin === 'inside' && inside.shuffle ? 'On' : ''; }, 60); return; }
+  closeOverlay();
+  if (v === 'addpl') {
+    $('addpl-btn').click();
+    const r = $('more-btn').getBoundingClientRect(), m = $('pl-menu');
+    m.style.left = `${Math.max(12, r.left - 10)}px`; m.style.bottom = `${innerHeight - r.top + 12}px`;
+  } else if (v === 'queue') setQueue(!queueOpen);
+  else if (v === 'lstyle') openOverlay('lstyle');
+  else if (v === 'settings') openOverlay('settings');
+}));
+// full screen / back: the last round button shows which way it goes
+function showFull() {
+  const full = innerWidth >= screen.width - 2 && innerHeight >= screen.height - 2;
+  $('c-full-icon').setAttribute('href', full ? '#i-collapse' : '#i-expand');
+  $('c-full').title = full ? 'Leave full screen (F11)' : 'Full screen (F11)';
+}
+addEventListener('resize', showFull);
+showFull();
+
+// Continue Playing ⌄: what you played, or what plays next (songs like this one)
+var histMode = 'auto';   // var: the list is drawn before this line runs
+function histModeNow() {
+  if (histMode !== 'auto') return histMode || 'recent';
+  let q = []; try { q = queueItems; } catch {}
+  return body.classList.contains('theme-clear') && q.length > 1 ? 'next' : 'recent';
+}
+function histRows() {
+  if (histModeNow() !== 'next') return history;
+  const i = queueItems.findIndex((q) => q.current);
+  return queueItems.slice(i + 1, i + 1 + HISTORY_MAX).map((q) => ({ title: tidyTitle(q.title, q.artist), artist: tidyArtist(q.artist), art: q.art, qi: q.index }));
+}
+$('h-txt').addEventListener('click', () => {
+  if (!body.classList.contains('theme-clear')) return;
+  const now = histModeNow();
+  if (now === 'recent' && queueItems.length < 2) { toast('Up next shows here while YouTube Music plays'); return; }
+  histMode = now === 'recent' ? 'next' : 'recent';
+  renderHistory();
+});
+
+// sleep timer: pause after a while, or when this song ends
+const sleep = { at: 0, song: '', t: 0 };
+function setSleep(min, quiet) {
+  clearInterval(sleep.t);
+  sleep.at = min > 0 ? Date.now() + min * 60000 : 0;
+  const s = current();
+  sleep.song = min === -1 && s.track ? lyrKey(s.track) : '';
+  if (sleep.at || sleep.song) sleep.t = setInterval(sleepTick, 500);
+  showSleep();
+  if (!quiet) toast(min === 0 ? 'Sleep timer off' : min === -1 ? 'Pausing when this song ends' : `Pausing in ${min >= 60 ? `${min / 60} hour` : `${min} minutes`}`);
+}
+function sleepTick() {
+  const s = current();
+  const ends = sleep.song && (!s.track || lyrKey(s.track) !== sleep.song || (s.dur && s.dur - currentPosition() < 0.8));
+  if ((sleep.at && Date.now() >= sleep.at) || ends) {
+    if (s.playing) control('toggle');
+    setSleep(0, true);
+    toast('Sleep timer: paused. Good night');
+    return;
+  }
+  showSleep();
+}
+function showSleep() {
+  const on = !!(sleep.at || sleep.song);
+  $('moon-btn').classList.toggle('on', on);
+  const left = sleep.at ? Math.max(0, Math.ceil((sleep.at - Date.now()) / 60000)) : 0;
+  const txt = sleep.at ? `Pausing in ${left} min` : sleep.song ? 'Pausing when this song ends' : 'Off';
+  $('moon-btn').title = on ? `Sleep timer · ${txt}` : 'Sleep timer';
+  $('sleep-left').textContent = on ? txt : 'Pulse pauses the music for you.';
+  document.querySelectorAll('#sleep-opts button').forEach((b) => b.classList.toggle('on', !on && b.dataset.sleep === '0'));
+}
+document.querySelectorAll('#sleep-opts button').forEach((b) => b.addEventListener('click', () => { setSleep(Number(b.dataset.sleep)); closeOverlay(); }));
+$('moon-btn').addEventListener('click', () => (overlay === 'sleep' ? closeOverlay() : openOverlay('sleep')));
+showSleep();
+
+// 1.0.9: the Clear layout is new; switch to it once
+if (!localStorage.getItem('pulse.clear.intro')) {
+  localStorage.setItem('pulse.clear.intro', '1');
+  if (!activeLayout.startsWith('u:')) { selectLayout('clear'); setTimeout(() => toast('New layout: Clear  ·  Settings → Layout to switch back'), 2500); }
+}
 
 // ---------------------------------------------------------------- tidy
 // The list's middle lines up with the middle of the cover row.

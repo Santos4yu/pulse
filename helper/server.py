@@ -144,7 +144,18 @@ async def media_loop():
     last_key = None
     art_tries = 0
     log("watching Windows media sessions")
+    out_check = 0.0
     while True:
+        if time.time() - out_check > 15:
+            out_check = time.time()
+            try:
+                out = await asyncio.to_thread(output_device)
+                if out != state.get("out"):
+                    state["out"] = out
+                    log(f"sound output: {out['name']}{' (Bluetooth)' if out['bt'] else ''}")
+                    await broadcast({"type": "audio_out", **out})
+            except Exception:
+                pass
         try:
             s = await pick_session(manager)
             current_session = s
@@ -250,8 +261,60 @@ def fetch_lyrics(track):
     return fetch_lyrics_full(track)[0]
 
 
+def norm(s):
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+def line_offset(a, b):
+    """How much later lyrics b are timed than lyrics a: the median over the lines both have."""
+    seen = {}
+    for l in a:
+        k = norm(l["text"])
+        if k:
+            seen.setdefault(k, []).append(l["t"])
+    used, diffs = {}, []
+    for l in b:
+        k = norm(l["text"])
+        if not k or k not in seen:
+            continue
+        n = used.get(k, 0)
+        used[k] = n + 1
+        if n < len(seen[k]):
+            diffs.append(l["t"] - seen[k][n])
+    if len(diffs) < 4:
+        return None
+    diffs.sort()
+    return diffs[len(diffs) // 2]
+
+
+def consensus(pool, prefer=None):
+    """lrclib often has the same song timed by several people, up to a second
+    and a half apart (and now and then timed to a different cut). Take the
+    timing most versions agree on, and the version closest to it."""
+    if len(pool) < 3:
+        return prefer or pool[0]
+    ref = prefer or pool[0]
+    offs = []
+    for c in pool[:16]:
+        o = 0.0 if c is ref else line_offset(ref["lines"], c["lines"])
+        if o is not None:
+            offs.append((o, c))
+    if len(offs) < 3:
+        return ref
+    near = lambda o: sum(1 for p, _ in offs if abs(p - o) <= 0.5)
+    centre = max((o for o, _ in offs), key=near)
+    group = sorted(p for p, _ in offs if abs(p - centre) <= 0.5)
+    mid = group[len(group) // 2] if len(group) % 2 else (group[len(group) // 2 - 1] + group[len(group) // 2]) / 2
+    return min(offs, key=lambda oc: abs(oc[0] - mid) - (0.03 if oc[1] is prefer else 0))[1]
+
+
+def as_version(r):
+    return {"id": r.get("id"), "lines": parse_lrc(r["syncedLyrics"]), "duration": float(r.get("duration") or 0),
+            "name": r.get("trackName") or "", "artist": r.get("artistName") or "", "album": r.get("albumName") or ""}
+
+
 def fetch_lyrics_full(track):
-    """Synced lyrics plus the length of the recording they were timed to."""
+    """Synced lyrics, the length of the recording they were timed to, and their id."""
     title, artist = track["title"], track["artist"]
     q = {"track_name": title, "artist_name": artist}
     if track["album"]:
@@ -259,33 +322,94 @@ def fetch_lyrics_full(track):
     if track["duration"]:
         q["duration"] = str(round(track["duration"]))
     data = http_json("https://lrclib.net/api/get?" + urllib.parse.urlencode(q))
-    if data and data.get("syncedLyrics"):
-        return parse_lrc(data["syncedLyrics"]), float(data.get("duration") or 0)
+    primary = as_version(data) if data and data.get("syncedLyrics") else None
 
+    want_a = norm(artist)
+    same_artist = lambda r: bool(want_a) and (want_a in norm(r.get("artistName")) or norm(r.get("artistName")) in want_a)
+    synced = []
     for t in dict.fromkeys([clean_title(title), title]):
-        results = http_json("https://lrclib.net/api/search?" + urllib.parse.urlencode(
-            {"track_name": t, "artist_name": artist})) or []
+        try:
+            results = http_json("https://lrclib.net/api/search?" + urllib.parse.urlencode(
+                {"track_name": t, "artist_name": artist})) or []
+        except Exception:
+            results = []
         synced = [r for r in results if r.get("syncedLyrics")]
         if synced:
-            # the version whose length matches what is playing (not a remix / live cut)
-            if track["duration"]:
-                synced.sort(key=lambda r: abs(float(r.get("duration") or 0) - track["duration"]))
-            r = synced[0]
-            return parse_lrc(r["syncedLyrics"]), float(r.get("duration") or 0)
+            break
+
+    target = track["duration"] or (primary["duration"] if primary else 0)
+    if target:
+        pool = [primary] if primary else []
+        ids = {primary["id"]} if primary else set()
+        for r in synced:
+            if r.get("id") not in ids and same_artist(r) and abs(float(r.get("duration") or 0) - target) <= 2.5:
+                ids.add(r.get("id"))
+                pool.append(as_version(r))
+        if pool:
+            v = consensus(pool, primary)
+            return v["lines"], v["duration"], v["id"]
+    if primary:
+        return primary["lines"], primary["duration"], primary["id"]
+    if synced:
+        # the version whose length matches what is playing (not a remix / live cut),
+        # by the same artist, with the same name
+        want_t = norm(clean_title(title))
+        def score(r):
+            d = abs(float(r.get("duration") or 0) - track["duration"]) if track["duration"] else 0
+            miss_a = 0 if same_artist(r) else 8
+            miss_t = 0 if norm(r.get("trackName")) == want_t else 3
+            odd = 6 if re.search(r"\b(remix|live|sped|slowed|acoustic|karaoke|instrumental|edit)\b",
+                                 (r.get("trackName") or "").lower()) and not re.search(
+                                 r"\b(remix|live|sped|slowed|acoustic|edit)\b", title.lower()) else 0
+            return d + miss_a + miss_t + odd
+        synced.sort(key=score)
+        v = as_version(synced[0])
+        return v["lines"], v["duration"], v["id"]
+    return [], 0.0, None
+
+
+def lyrics_options(title, artist, duration):
+    """Every synced version lrclib has for a song (for "Other lyrics"), with the lines."""
+    seen, out = set(), []
+    for t in dict.fromkeys([clean_title(title), title]):
+        for q in ({"track_name": t, "artist_name": artist}, {"q": f"{t} {artist}"}):
+            try:
+                results = http_json("https://lrclib.net/api/search?" + urllib.parse.urlencode(q)) or []
+            except Exception:
+                results = []
+            for r in results:
+                if not r.get("syncedLyrics") or r.get("id") in seen:
+                    continue
+                seen.add(r.get("id"))
+                out.append(as_version(r))
+        if len(out) >= 6:
+            break
+    if duration:
+        out.sort(key=lambda o: abs(o["duration"] - duration))
+    return out[:24]
+
+
+def lyrics_by_id(lid):
+    data = http_json(f"https://lrclib.net/api/get/{int(lid)}")
+    if data and data.get("syncedLyrics"):
+        return parse_lrc(data["syncedLyrics"]), float(data.get("duration") or 0)
     return [], 0.0
 
 
 async def load_lyrics(track):
+    song_len, lid = 0.0, None
     try:
-        lines = await asyncio.to_thread(fetch_lyrics, track)
+        lines, song_len, lid = await asyncio.to_thread(fetch_lyrics_full, track)
     except Exception as e:
         log("lyrics error:", e)
         lines = []
     if state["track"] is not track:
         return  # song changed while we were fetching
     state["lyrics"] = lines
+    state["lyrics_meta"] = {"song_duration": song_len, "id": lid}
     log(f"lyrics: {len(lines)} lines" if lines else "lyrics: none found")
-    await broadcast({"type": "lyrics", "lines": lines, "status": "ok" if lines else "none"})
+    await broadcast({"type": "lyrics", "lines": lines, "status": "ok" if lines else "none",
+                     "song_duration": song_len, "id": lid})
 
 
 # ------------------------------------------------------------------- search
@@ -458,6 +582,7 @@ def audio_thread(loop):
             bass_band = (freqs >= 20) & (freqs <= 150)
             mid_band = (freqs > 150) & (freqs <= 2000)
             voice_band = (freqs >= 250) & (freqs <= 4000)
+            sing_band = (freqs >= 200) & (freqs <= 3500)
             peak, avg = 1e-6, 0.0
             # vocal onsets: a sudden rise in the voice range (spectral flux), so
             # each lyric word can land on the moment it is actually sung
@@ -466,18 +591,28 @@ def audio_thread(loop):
             while True:
                 data = stream.read(chunk, exception_on_overflow=False)
                 x = np.frombuffer(data, dtype=np.float32)
+                side = None
                 if ch > 1:
-                    x = x.reshape(-1, ch).mean(axis=1)
+                    st = x.reshape(-1, ch)
+                    x = st.mean(axis=1)
+                    side = (st[:, 0] - st[:, 1]) * 0.5
                 if len(x) < chunk:
                     continue
                 spec = np.abs(np.fft.rfft(x * window))
+                # the lead voice sits in the middle of the mix: take away what is
+                # different between left and right (wide guitars, pads, reverb)
+                if side is not None and len(side) == chunk:
+                    sspec = np.abs(np.fft.rfft(side * window))
+                    centre = np.maximum(spec - sspec, 0.0)
+                else:
+                    sspec, centre = None, spec
                 bass = float(spec[bass_band].mean())
                 mids = float(spec[mid_band].mean())
                 peak = max(bass, peak * 0.996)
                 level = min(1.0, bass / peak) if peak > 1e-3 else 0.0
                 beat = bass > avg * 1.45 and bass > peak * 0.35
                 avg = avg * 0.9 + bass * 0.1
-                v = np.log1p(spec[voice_band] * 50)
+                v = np.log1p(centre[voice_band] * 50)
                 flux = float(np.maximum(v - prev_v, 0).mean()) if prev_v is not None else 0.0
                 prev_v = v
                 now_s = time.time()
@@ -485,11 +620,19 @@ def audio_thread(loop):
                 if onset:
                     last_onset = now_s
                 flux_avg = flux_avg * 0.95 + flux * 0.05
+                # how much singing there is right now: the centred, tonal share of the voice range
+                rms = float(np.sqrt(np.mean(x * x)))
+                vp = 0.0
+                if rms > 0.002:
+                    c2 = centre[sing_band] ** 2 + 1e-12
+                    tot = float((spec[sing_band] ** 2).sum()) + (float((sspec[sing_band] ** 2).sum()) if sspec is not None else 0.0) + 1e-9
+                    tonal = 1.0 - float(np.exp(np.mean(np.log(c2))) / np.mean(c2))
+                    vp = float(c2.sum()) / tot * tonal
                 # "e": loudness of this slice and when it was heard (lines a music video up with the song)
                 msg = {"type": "beat", "level": round(level, 3), "beat": beat,
                        "mids": round(min(1.0, mids / (peak + 1e-6)), 3),
-                       "e": round(float(np.sqrt(np.mean(x * x))), 5), "ts": round(time.time() * 1000),
-                       "v": onset, "vf": round(min(1.0, flux / (flux_avg * 3 + 1e-6)), 3)}
+                       "e": round(rms, 5), "ts": round(time.time() * 1000),
+                       "v": onset, "vf": round(min(1.0, flux / (flux_avg * 3 + 1e-6)), 3), "vp": round(vp, 3)}
                 asyncio.run_coroutine_threadsafe(broadcast(msg), loop)
         except Exception as e:
             log("audio error (retrying):", e)
@@ -513,7 +656,10 @@ async def handler(ws):
         await ws.send(json.dumps({"type": "options", **options}))
         if state["lyrics"] is not None:
             await ws.send(json.dumps({"type": "lyrics", "lines": state["lyrics"],
-                                      "status": "ok" if state["lyrics"] else "none"}))
+                                      "status": "ok" if state["lyrics"] else "none",
+                                      **(state.get("lyrics_meta") or {})}))
+        if state.get("out"):
+            await ws.send(json.dumps({"type": "audio_out", **state["out"]}))
         async for raw in ws:
             try:
                 msg = json.loads(raw)
@@ -525,6 +671,9 @@ async def handler(ws):
                 continue
             if cmd == "lyrics_for":
                 asyncio.create_task(lyrics_for(ws, msg))
+                continue
+            if cmd in ("lyrics_options", "lyrics_pick"):
+                asyncio.create_task(other_lyrics(ws, msg))
                 continue
             if cmd == "set_option":
                 key, value = msg.get("key"), msg.get("value")
@@ -633,18 +782,61 @@ async def lyrics_for(ws, msg):
         "album": str(msg.get("album") or "")[:300],
         "duration": float(msg.get("duration") or 0),
     }
-    lines, song_len = [], 0.0
+    lines, song_len, lid = [], 0.0, None
     if track["title"]:
         try:
-            lines, song_len = await asyncio.to_thread(fetch_lyrics_full, track)
+            lines, song_len, lid = await asyncio.to_thread(fetch_lyrics_full, track)
         except Exception as e:
             log("lyrics error:", e)
     try:
         await ws.send(json.dumps({"type": "lyrics_for", "title": track["title"],
                                   "artist": track["artist"], "lines": lines, "song_duration": song_len,
-                                  "status": "ok" if lines else "none"}))
+                                  "id": lid, "status": "ok" if lines else "none"}))
     except Exception:
         pass
+
+
+async def other_lyrics(ws, msg):
+    """The list of versions, or one chosen version, for "Other lyrics"."""
+    title, artist = str(msg.get("title") or "")[:300], str(msg.get("artist") or "")[:300]
+    try:
+        if msg.get("cmd") == "lyrics_options":
+            opts = await asyncio.to_thread(lyrics_options, title, artist, float(msg.get("duration") or 0))
+            await ws.send(json.dumps({"type": "lyrics_options", "title": title, "artist": artist, "options": opts}))
+        else:
+            lines, song_len = await asyncio.to_thread(lyrics_by_id, msg.get("id") or 0)
+            await ws.send(json.dumps({"type": "lyrics_pick", "title": title, "artist": artist, "id": msg.get("id"),
+                                      "lines": lines, "song_duration": song_len, "status": "ok" if lines else "none"}))
+    except Exception as e:
+        log("other lyrics error:", e)
+        try:
+            await ws.send(json.dumps({"type": "lyrics_options", "title": title, "artist": artist, "options": [], "error": True}))
+        except Exception:
+            pass
+
+
+def output_device():
+    """Name of the speakers/headphones in use, and whether they are Bluetooth
+    (Bluetooth adds about a fifth of a second before you hear the sound)."""
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+    except Exception:
+        comtypes = None
+    try:
+        from pycaw.pycaw import AudioUtilities
+        dev = AudioUtilities.GetSpeakers()
+        props = getattr(dev, "properties", None) or {}
+        blob = " ".join(str(v) for v in props.values()).upper()
+        return {"name": getattr(dev, "FriendlyName", "") or "", "bt": "BTH" in blob or "BLUETOOTH" in blob}
+    except Exception:
+        return {"name": "", "bt": False}
+    finally:
+        if comtypes:
+            try:
+                comtypes.CoUninitialize()
+            except Exception:
+                pass
 
 
 async def handle_search(ws, cmd, msg):
