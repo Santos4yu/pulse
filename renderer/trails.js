@@ -186,9 +186,10 @@
       if (sparks.length < want && Math.random() < 0.5 + lvl) {
         const p = pts[(Math.random() * N) | 0];
         const cx = w / 2, cy = h / 2, dx = cx - p.x, dy = cy - p.y, d = Math.hypot(dx, dy) || 1;
-        const inward = 6 + Math.random() * 26;
-        sparks.push({ x: p.x + dx / d * inward, y: p.y + dy / d * inward, vx: dx / d * (4 + Math.random() * 10) + (Math.random() - .5) * 8,
-          vy: dy / d * (4 + Math.random() * 10) + (Math.random() - .5) * 8, age: 0, life: 2 + Math.random() * 3,
+        // sparks hug the border: they start close to it and mostly drift along it
+        const inward = 3 + Math.random() * 12, along = (Math.random() - .5) * 18;
+        sparks.push({ x: p.x + dx / d * inward, y: p.y + dy / d * inward, vx: dx / d * (1 + Math.random() * 4) - dy / d * along,
+          vy: dy / d * (1 + Math.random() * 4) + dx / d * along, age: 0, life: 2 + Math.random() * 3,
           r: (0.6 + Math.random() * 1.4) * scale, tw: Math.random() * 6, c: colourAt(p) });
       }
       for (let i = sparks.length - 1; i >= 0; i--) {
@@ -196,7 +197,9 @@
         sp.age += dt; if (sp.age > sp.life) { sparks.splice(i, 1); continue; }
         sp.x += sp.vx * dt; sp.y += sp.vy * dt;
         const t = sp.age / sp.life, tw = 0.55 + 0.45 * Math.sin(sp.age * 7 + sp.tw);
-        const a = Math.sin(Math.PI * t) * tw * alpha;
+        const edge = Math.min(sp.x, sp.y, w - sp.x, h - sp.y);    // fade away from the border, never over the controls
+        const a = Math.sin(Math.PI * t) * tw * alpha * Math.max(0, 1 - edge / 34);
+        if (a <= 0.002) continue;
         const [r, gg, b] = sp.c;
         ctx.fillStyle = `rgba(${(r + 255) >> 1},${(gg + 255) >> 1},${(b + 255) >> 1},${a.toFixed(3)})`;
         ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.r * (1 + lvl * 0.5), 0, Math.PI * 2); ctx.fill();

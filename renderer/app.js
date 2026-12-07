@@ -1643,6 +1643,27 @@ $('opt-update').addEventListener('click', () => {
   else window.pulse.update.check().then(showUpdate);
 });
 
+// ---------------------------------------------------------------- clock style, background
+const CLOCKS = ['outline', 'solid', 'glass', 'tall', 'serif', 'thin'];
+let clockStyle = localStorage.getItem('pulse.clock') || 'outline';
+function setClock(v) {
+  if (!CLOCKS.includes(v)) v = 'outline';
+  clockStyle = v;
+  localStorage.setItem('pulse.clock', v);
+  CLOCKS.forEach((k) => body.classList.toggle(`clock-${k}`, k === v && k !== 'outline'));
+  document.querySelectorAll('#opt-clock button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+}
+const bgMotion = () => localStorage.getItem('pulse.bgmotion') || 'liquid';
+function setBgMotion(v) {
+  if (!['liquid', 'swirl', 'still'].includes(v)) v = 'liquid';
+  if (v !== bgMotion()) ambient.setMode(v);
+  document.querySelectorAll('#opt-bgmotion button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+}
+document.querySelectorAll('#opt-clock button').forEach((b) => b.addEventListener('click', () => setClock(b.dataset.v)));
+document.querySelectorAll('#opt-bgmotion button').forEach((b) => b.addEventListener('click', () => setBgMotion(b.dataset.v)));
+setClock(clockStyle);
+document.querySelectorAll('#opt-bgmotion button').forEach((b) => b.classList.toggle('on', b.dataset.v === bgMotion()));
+
 // ---------------------------------------------------------------- layouts
 // A layout is a look (Crystal, Frosted, ...) plus the lyric style and the
 // main switches. The built-in looks are listed first; layouts you save follow.
@@ -1662,10 +1683,12 @@ function setLook(look) {
 function currentLayout(name) {
   const sw = {};
   LAYOUT_SWITCHES.forEach((id) => { sw[id] = $(id).checked; });
-  return { name, look: localStorage.getItem('pulse.look') || 'crystal', lstyle, lyrics: lyricsOn, sw };
+  return { name, look: localStorage.getItem('pulse.look') || 'crystal', lstyle, lyrics: lyricsOn, sw, clock: clockStyle, bgm: bgMotion() };
 }
 function applyLayout(l) {
   setLook(l.look);
+  if (l.clock) setClock(l.clock);
+  if (l.bgm) setBgMotion(l.bgm);
   if (l.lstyle && LYRIC_STYLES[l.lstyle] && l.lstyle !== lstyle) setLyricStyle(l.lstyle);
   for (const [id, v] of Object.entries(l.sw || {})) {
     const box = $(id);

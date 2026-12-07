@@ -1728,8 +1728,8 @@ body.sc .card.p0 .art, body.theme-crystal .card.p0 .art { box-shadow: 0 18px 40p
 
 /* living background: drawn small in a canvas and stretched (see ambient.js) */
 #bg .blob, #bg-art { display: none !important; }
-#ambient { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s; }
-#bg.on #ambient { opacity: 1; }
+.ambient { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 1.4s; }
+#bg.on .ambient.on { opacity: 1; }
 
 /* ------------------------------------------------- motion polish (v1.0.7) */
 :root { --ease-out: cubic-bezier(.22, 1, .36, 1); }
@@ -1774,3 +1774,70 @@ button:focus-visible, input:focus-visible { outline: 2px solid rgba(var(--c), .8
 #history-list li { transition: background .25s ease, transform .4s var(--spring); }
 #history-list li:not(.current):hover { transform: translateX(3px); }
 #history-list li:not(.current):active { transform: scale(.98); }
+
+/* ===================================================== clock styles (v1.0.8) */
+/* Outline is the original look; the others swap the face of the numbers.
+   All keep the beat glow layer (#time::after) and the steady digit widths. */
+body.clock-solid #time, body.clock-glass #time, body.clock-tall #time, body.clock-serif #time, body.clock-thin #time {
+  transform: none; font-stretch: normal; -webkit-text-stroke: 0 transparent; transition: color .8s;
+}
+body.clock-solid #time {
+  font-family: var(--ui); font-weight: 650; letter-spacing: -.045em; line-height: .92;
+  font-size: clamp(76px, calc(14.5 * var(--vh)), 168px);
+  color: rgba(255,255,255,.95); text-shadow: 0 2px 24px rgba(0,0,0,.28);
+}
+body.clock-glass #time {
+  font-family: var(--ui); font-weight: 700; letter-spacing: -.04em; line-height: .92;
+  font-size: clamp(76px, calc(14.5 * var(--vh)), 168px);
+  color: transparent; -webkit-text-stroke: 1.2px rgba(255,255,255,.6);
+  background: linear-gradient(180deg, rgba(255,255,255,.62), rgba(255,255,255,.1) 75%);
+  -webkit-background-clip: text; background-clip: text;
+  text-shadow: none;   /* no shadow filter: the beat glow inside would make it redraw every frame */
+}
+body.clock-tall #time {
+  font-family: "PX Bebas", var(--display); font-weight: 400; letter-spacing: .005em; line-height: .84;
+  font-size: clamp(110px, calc(24 * var(--vh)), 280px);
+  color: transparent; background: linear-gradient(180deg, #fff 15%, rgb(var(--c)) 100%);
+  -webkit-background-clip: text; background-clip: text;
+  text-shadow: none;   /* no shadow filter: the beat glow inside would make it redraw every frame */
+}
+body.clock-serif #time {
+  font-family: "PX Playfair", Georgia, serif; font-weight: 500; letter-spacing: -.02em; line-height: .95;
+  font-size: clamp(84px, calc(16.5 * var(--vh)), 190px);
+  color: rgba(255,255,255,.95); text-shadow: 0 4px 30px rgba(0,0,0,.3);
+}
+body.clock-thin #time {
+  font-family: var(--ui); font-weight: 200; letter-spacing: -.035em; line-height: .92;
+  font-size: clamp(90px, calc(17.5 * var(--vh)), 200px);
+  color: rgba(255,255,255,.93); text-shadow: 0 2px 30px rgba(0,0,0,.3);
+}
+/* the beat glow copy: softer on the light faces, so they stay crisp */
+body.clock-solid #time::after, body.clock-serif #time::after, body.clock-thin #time::after { text-shadow: 0 0 22px rgba(var(--c), .45); }
+body.clock-glass #time::after, body.clock-tall #time::after { text-shadow: 0 0 24px rgba(var(--c), .5); }
+body.theme-pocket.clock-solid #time, body.theme-pocket.clock-glass #time, body.theme-pocket.clock-thin #time,
+body.theme-pocket.clock-serif #time { font-size: clamp(64px, calc(10 * var(--vh)), 120px); }
+body.theme-pocket.clock-tall #time { font-size: clamp(90px, calc(14 * var(--vh)), 170px); }
+
+/* ============================================= classic layout: a calmer bar (v1.0.8) */
+/* The bar keeps play controls, the song and like; the extras slide in on hover. */
+body:not(.sc) { --bar-w: min(860px, 94vw); }
+body:not(.sc) .sep, body:not(.sc) #viz { display: none; }
+body:not(.sc) #bar .sec {
+  max-width: 0; opacity: 0; overflow: hidden; pointer-events: none; flex-shrink: 0;
+  transition: max-width .4s var(--spring), opacity .2s ease;
+}
+body:not(.sc) #bar:hover .sec, body:not(.sc) #bar:focus-within .sec,
+body:not(.sc):has(#settings:not(.hidden), #queue:not(.hidden), #ls-picker:not(.hidden), #pl-menu:not(.hidden)) #bar .sec {
+  max-width: 160px; opacity: 1; pointer-events: auto;
+}
+body:not(.sc) #more-hint { display: grid; max-width: 40px; overflow: hidden; opacity: .7; pointer-events: none; transition: max-width .4s var(--spring), opacity .2s; }
+body:not(.sc) #bar:hover #more-hint, body:not(.sc) #bar:focus-within #more-hint,
+body:not(.sc):has(#settings:not(.hidden), #queue:not(.hidden), #ls-picker:not(.hidden), #pl-menu:not(.hidden)) #more-hint { max-width: 0; opacity: 0; }
+body:not(.sc) #bar { gap: 8px; padding: 0 16px 0 12px; }
+body:not(.sc) #np { gap: 12px; margin-left: 4px; }
+body:not(.sc) #bar-art { width: 44px; height: 44px; border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+body:not(.sc) #bar-title { font-size: 13.5px; font-weight: 650; }
+body:not(.sc) #timeline { margin-top: 6px; }
+/* the song name sits just under the new clock faces (the outline face tucks it in closer) */
+body.sc.clock-solid #hero, body.sc.clock-glass #hero, body.sc.clock-serif #hero, body.sc.clock-thin #hero { margin-top: 1.2vh; }
+body.sc.clock-tall #hero { margin-top: .4vh; }
