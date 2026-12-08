@@ -1715,7 +1715,9 @@ function showUpdate(u) {
   const b = $('opt-update');
   const text = {
     dev: 'Updates: off in the dev copy', idle: 'Check for updates', checking: 'Checking…', latest: 'Up to date',
-    downloading: `Downloading ${u.version || ''} · ${u.percent || 0}%`, ready: `Restart to update to ${u.version}`, error: 'Check for updates',
+    downloading: `Downloading ${u.version || ''} · ${u.percent || 0}%`,
+    ready: `Restart to update to ${u.version}` + (u.delta && u.size ? ` · ${u.size >= 1048576 ? (u.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(u.size / 1024)) + ' KB'}` : ''),
+    error: 'Check for updates',
   }[u.state] || 'Check for updates';
   b.textContent = text;
   b.disabled = ['dev', 'checking', 'downloading'].includes(u.state);

@@ -17,13 +17,17 @@ and run it. It installs for your user only (no admin), adds Desktop and Start me
 shortcuts, and starts Pulse. Windows may show "Windows protected your PC" because the
 app isn't code-signed: click **More info**, then **Run anyway**.
 
-After that Pulse **updates itself**: it checks for a new release at launch and every
-few hours, downloads it in the background, and installs it when you close Pulse (or
-right away with **Settings → Restart to update**).
+After that Pulse **updates itself**, downloading only the files that changed (usually
+a megabyte or two, not the whole installer). Opening Pulse shows its update screen for
+a moment while it checks; if there's a new release it installs it right there, with a
+progress bar and what's new, then starts Pulse. While Pulse is open it checks every few
+hours and offers **Settings → Restart to update**. If a new version ever fails to start,
+Pulse goes back to the previous one by itself. (A release that needs a newer Electron
+comes as the full installer instead, downloaded in the background.)
 
 ## Use
 - Source button (left of the player): choose YouTube Music, SoundCloud or Spotify.
-- ðŸ” Search (`Ctrl+K`): pick a song and it plays on that source.
+- 🔍 Search (`Ctrl+K`): pick a song and it plays on that source.
 - Window button: opens the service's own page (sign in, playlists, library).
 - `Space` play/pause · `Ctrl+→` next · `Ctrl+←` previous · `L` big lyrics · `F11` full screen
 - Settings (gear): start with Windows, clear Continue Playing.
@@ -36,11 +40,15 @@ npm run release  # build it and publish a GitHub release (installed copies updat
 ```
 
 ```
+launcher/          what Pulse.exe starts first: file-by-file updates, the update screen,
+                   then the newest working copy of Pulse (versions in %LOCALAPPDATA%\Pulse\versions)
 main.js            window, built-in YouTube Music / SoundCloud pages, starts the helper
 helper/server.py   reads what other apps play (Windows media API), hears the beat,
                    gets synced lyrics (lrclib.net), song search (Apple's free catalog)
 renderer/          the screen (HTML/CSS/JS)
-scripts/build.js   builds pulse-helper.exe (PyInstaller) + the installer (electron-builder)
+scripts/build.js   builds pulse-helper.exe (PyInstaller), packs Pulse into core.asar, builds the
+                   installer (electron-builder); on release uploads only the changed files
+scripts/delta.js   file lists with hashes, and the release's pulse-manifest.json
 ```
 
 ## Fonts

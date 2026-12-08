@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Pulse</title>
+<style>
+  :root {
+    --pink: 255, 61, 139;
+    --violet: 165, 61, 239;
+    --text: #f6f6f8;
+    --muted: rgba(255, 255, 255, 0.66);
+    --faint: rgba(255, 255, 255, 0.38);
+    --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --display: "Bahnschrift", "Segoe UI Variable Display", sans-serif;
+    --beat: 0.82s;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #0b0a12; color: var(--text);
+    font-family: var(--ui); -webkit-font-smoothing: antialiased; user-select: none; cursor: default;
+  }
+
+  /* slow colour clouds behind everything */
+  .sky { position: fixed; inset: 0; overflow: hidden; z-index: 0; }
+  .sky i { position: absolute; width: 360px; height: 360px; border-radius: 50%; filter: blur(70px); opacity: .5; }
+  .sky i:nth-child(1) { background: rgb(var(--pink)); left: -140px; top: -170px; animation: drift1 14s ease-in-out infinite alternate; }
+  .sky i:nth-child(2) { background: rgb(var(--violet)); right: -170px; bottom: -200px; animation: drift2 17s ease-in-out infinite alternate; }
+  .sky::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 42%, transparent 30%, rgba(8, 7, 14, .78) 100%); }
+  @keyframes drift1 { to { transform: translate(90px, 60px) scale(1.15); } }
+  @keyframes drift2 { to { transform: translate(-80px, -50px) scale(1.1); } }
+
+  .top { position: fixed; top: 0; left: 0; right: 0; height: 38px; display: flex; align-items: center;
+    padding: 0 6px 0 14px; -webkit-app-region: drag; z-index: 2; }
+  .ver { flex: 1; font-size: 11px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .top button { -webkit-app-region: no-drag; width: 34px; height: 28px; border: 0; border-radius: 7px; background: transparent;
+    color: var(--faint); display: grid; place-items: center; transition: background .15s, color .15s; }
+  .top button:hover { background: rgba(255, 255, 255, .08); color: var(--text); }
+  .top button.x:hover { background: rgba(232, 17, 35, .85); color: #fff; }
+  body.busy .top .x { visibility: hidden; }
+
+  main { position: relative; z-index: 1; height: 100%; display: flex; flex-direction: column; align-items: center; padding-top: 46px; }
+
+  /* the Pulse mark, beating */
+  .logo { position: relative; width: 66px; height: 66px; }
+  .disc { position: absolute; inset: 0; border-radius: 50%;
+    background:
+      radial-gradient(circle closest-side, #fff 0 26%, transparent 27% 48%, #fff 49% 60%, transparent 61%),
+      radial-gradient(circle closest-side, rgb(var(--pink)), rgb(var(--violet)) 97%, transparent 98%);
+    box-shadow: 0 0 34px rgba(var(--pink), .45), 0 0 80px rgba(var(--violet), .25);
+    animation: beat var(--beat) cubic-bezier(.2, .7, .3, 1) infinite; }
+  .ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid rgba(var(--pink), .55);
+    animation: ripple calc(var(--beat) * 2) cubic-bezier(.1, .6, .3, 1) infinite; opacity: 0; }
+  .ring.b { animation-delay: var(--beat); border-color: rgba(var(--violet), .5); }
+  @keyframes beat { 0% { transform: scale(1); } 12% { transform: scale(1.08); } 45% { transform: scale(.99); } 100% { transform: scale(1); } }
+  @keyframes ripple { 0% { transform: scale(.95); opacity: .9; } 100% { transform: scale(2.1); opacity: 0; } }
+  body.download { --beat: .6s; }
+  body.error .disc { animation: none; }
+  body.error .ring { display: none; }
+
+  h1 { font: 600 27px/1 var(--display); letter-spacing: .02em; margin: 18px 0 0; }
+
+  .status { margin-top: 18px; font-size: 14px; color: var(--muted); height: 19px; white-space: nowrap; }
+  body.error .status { color: #ff8fa8; white-space: normal; text-align: center; height: auto; max-width: 340px; line-height: 1.35; }
+
+  .bar { position: relative; width: 300px; height: 5px; margin-top: 12px; border-radius: 99px; background: rgba(255, 255, 255, .09); overflow: hidden; }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: inherit;
+    background: linear-gradient(90deg, rgb(var(--pink)), rgb(var(--violet)));
+    box-shadow: 0 0 12px rgba(var(--pink), .6); transition: width .25s ease-out; overflow: hidden; }
+  .fill::after { content: ""; position: absolute; inset: 0; width: 60px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .55), transparent); animation: sheen 1.3s linear infinite; }
+  @keyframes sheen { from { transform: translateX(-60px); } to { transform: translateX(300px); } }
+  .bar.wait .fill { width: 34% !important; transition: none; animation: slide 1.25s cubic-bezier(.45, 0, .55, 1) infinite; }
+  .bar.wait .fill::after { display: none; }
+  @keyframes slide { from { transform: translateX(-105%); } to { transform: translateX(300%); } }
+  body.error .bar { display: none; }
+
+  .detail { margin-top: 9px; font-size: 12px; color: var(--faint); height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .notes { margin-top: 16px; width: 340px; opacity: 0; transform: translateY(4px); transition: opacity .4s, transform .4s; }
+  .notes.on { opacity: 1; transform: none; }
+  .notes h2 { margin: 0 0 6px; font: 600 10.5px var(--ui); letter-spacing: .09em; text-transform: uppercase; color: var(--faint); }
+  .notes ul { margin: 0; padding: 0; list-style: none; }
+  .notes li { position: relative; padding-left: 14px; font-size: 12.5px; line-height: 1.55; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .notes li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; border-radius: 50%;
+    background: linear-gradient(135deg, rgb(var(--pink)), rgb(var(--violet))); }
+
+  .actions { display: none; gap: 10px; margin-top: 18px; }
+  body.error .actions { display: flex; }
+  .actions button { -webkit-app-region: no-drag; font: 600 13px var(--ui); color: var(--text); border-radius: 9px; padding: 8px 18px;
+    border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06); transition: filter .15s, background .15s; }
+  .actions button:hover { background: rgba(255, 255, 255, .12); }
+  .actions .go { border: 0; background: linear-gradient(90deg, rgb(var(--pink)), rgb(var(--violet))); box-shadow: 0 6px 20px rgba(var(--pink), .3); }
+  .actions .go:hover { filter: brightness(1.1); background: linear-gradient(90deg, rgb(var(--pink)), rgb(var(--violet))); }
+  body.fatal #skip { display: none; }
+  body.fatal #retry { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .disc, .ring, .sky i, .fill::after { animation: none !important; }
+    .ring { display: none; }
+  }
+</style>
+</head>
+<body class="busy">
+  <div class="sky"><i></i><i></i></div>
+  <div class="top">
+    <div class="ver" id="ver"></div>
+    <button id="min" title="Minimize" aria-label="Minimize"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    <button id="close" class="x" title="Close" aria-label="Close"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.2"/></svg></button>
+  </div>
+  <main>
+    <div class="logo"><i class="ring"></i><i class="ring b"></i><div class="disc"></div></div>
+    <h1>Pulse</h1>
+    <div class="status" id="status">Starting…</div>
+    <div class="bar wait" id="bar"><div class="fill" id="fill"></div></div>
+    <div class="detail" id="detail"></div>
+    <div class="actions"><button class="go" id="retry">Try again</button><button id="skip">Start Pulse</button></div>
+    <div class="notes" id="notes"><h2 id="notes-h"></h2><ul id="notes-list"></ul></div>
+  </main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const size = (b) => b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+  function left(s) {
+    if (!isFinite(s) || s < 2) return '';
+    return s < 60 ? ` · ${Math.ceil(s)} s left` : ` · ${Math.ceil(s / 60)} min left`;
+  }
+  let notesKey = '';
+  function render(s) {
+    const p = s.phase || 'check';
+    // closing is fine while checking or downloading (nothing half-done is kept), not while installing or starting
+    document.body.className = p + (p === 'install' || p === 'start' ? ' busy' : '') + (s.fatal ? ' fatal' : '');
+    const to = s.to ? ` ${s.to}` : '';
+    $('status').textContent = {
+      check: 'Checking for updates…',
+      prepare: s.to ? `Getting ready to update to${to}` : 'Getting the update ready…',
+      download: `Updating to${to}`,
+      install: `Installing${to}…`,
+      start: 'Starting Pulse…',
+      error: s.message || 'Something went wrong while updating.',
+    }[p] || '';
+    const bar = $('bar');
+    const measured = p === 'download' && s.total > 0;
+    bar.classList.toggle('wait', !measured);
+    $('fill').style.width = measured ? `${Math.min(100, (s.done / s.total) * 100).toFixed(1)}%` : '';
+    let d = '';
+    if (measured) {
+      d = `${size(s.done)} of ${size(s.total)}`;
+      if (s.speed > 0) d += ` · ${size(s.speed)}/s${left((s.total - s.done) / s.speed)}`;
+    } else if (p === 'install') d = 'Almost done';
+    $('detail').textContent = d;
+    const notes = (p === 'prepare' || p === 'download' || p === 'install') && Array.isArray(s.notes) ? s.notes : [];
+    const key = (s.to || '') + notes.join('\n');
+    if (key !== notesKey) {
+      notesKey = key;
+      $('notes-h').textContent = s.to ? `What's new in ${s.to}` : "What's new";
+      $('notes-list').replaceChildren(...notes.slice(0, 3).map((t) => { const li = document.createElement('li'); li.textContent = t; li.title = t; return li; }));
+    }
+    $('notes').classList.toggle('on', notes.length > 0 && !s.fatal);
+    $('ver').textContent = s.from && s.to && s.from !== s.to && p !== 'start' ? `${s.from} → ${s.to}` : (s.to || s.from ? `v${s.to || s.from}` : '');
+  }
+  window.boot.on(render);
+  $('min').onclick = () => window.boot.act('min');
+  $('close').onclick = () => window.boot.act('quit');
+  $('retry').onclick = () => window.boot.act('retry');
+  $('skip').onclick = () => window.boot.act('skip');
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.boot.act('min'); });
+</script>
+</body>
+</html>

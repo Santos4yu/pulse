@@ -7,7 +7,11 @@ const { makeIconPng } = require('./icon');
 // A copy run from source ("npm start") keeps its own settings, sign-ins and
 // port, so it never clashes with the installed Pulse.
 const DEV = !app.isPackaged;
-const PORT = DEV ? 8775 : 8765;
+// The installed Pulse is started by its launcher (launcher/main.js), which picks
+// the newest working copy of this code and tells it where its files are.
+const CORE = global.pulseCore || null;
+const VERSION = CORE ? CORE.version : app.getVersion();
+const PORT = DEV ? 8775 : (CORE && CORE.port) || 8765;
 // test snapshots: keep drawing even when other windows cover this one
 if (DEV && process.env.PULSE_SNAPSHOT) {
   app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
@@ -26,7 +30,8 @@ let helper = null;
 // ------------------------------------------------------------ python helper
 function helperCommand() {
   if (app.isPackaged) {
-    return { exe: path.join(process.resourcesPath, 'pulse-helper', 'pulse-helper.exe'), args: [] };
+    const dir = CORE ? CORE.helperDir : path.join(process.resourcesPath, 'pulse-helper');
+    return { exe: path.join(dir, 'pulse-helper.exe'), args: [] };
   }
   // Dev: Python env lives in a short path (%LOCALAPPDATA%\Pulse\venv) to dodge Windows' 260-char limit.
   const candidates = [
@@ -57,9 +62,9 @@ function startHelper() {
 // YouTube Music and SoundCloud run inside Pulse as real web pages (your own
 // account, signed in once). Pulse reads what they play and presses their own
 // buttons. A service page can be shown three ways:
-//   hidden      â€“ keeps playing, not visible
-//   background  â€“ only its music video, full-window, BEHIND Pulse's screen
-//   page        â€“ the normal site in a framed box, ON TOP (sign in, libraryâ€¦)
+//   hidden      – keeps playing, not visible
+//   background  – only its music video, full-window, BEHIND Pulse's screen
+//   page        – the normal site in a framed box, ON TOP (sign in, library…)
 const SERVICES = {
   ytmusic: {
     name: 'YouTube Music',
@@ -576,7 +581,7 @@ function applyLayout() {
 // ---- music videos for every song ----
 // 1) a song on YouTube Music that has a video version: flip YouTube Music's
 //    own Song/Video switch to Video (same spot in the song).
-// 2) a song playing in another app (Spotify â€¦): play its music video muted
+// 2) a song playing in another app (Spotify …): play its music video muted
 //    behind Pulse and keep it in step with that app ("companion").
 let preferVideo = true;
 let autoVideoKey = null, autoVideoTries = 0, pollTick = 0;
@@ -981,7 +986,7 @@ function trayMenu() {
     { type: 'separator' },
     { label: 'Screen glow', type: 'checkbox', checked: edgeCfg.on, click: send('edge') },
     { type: 'separator' },
-    ...(update.state === 'ready' ? [{ label: `Restart to update to ${update.version}`, click: () => { app.isQuitting = true; updater.quitAndInstall(false, true); } }, { type: 'separator' }] : []),
+    ...(update.state === 'ready' ? [{ label: `Restart to update to ${update.version}`, click: installUpdate }, { type: 'separator' }] : []),
     { label: 'Quit Pulse', click: () => app.quit() },
   ]);
 }
@@ -1030,7 +1035,7 @@ function createWindow() {
   win.contentView.addChildView(ui);
   ui.setBounds(fullBounds());
   ui.webContents.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  ui.webContents.once('did-finish-load', () => { fitZoom(fullBounds()); win.show(); });
+  ui.webContents.once('did-finish-load', () => { fitZoom(fullBounds()); win.show(); if (CORE) CORE.ready(); });
   ui.webContents.on('did-finish-load', () => fitZoom(fullBounds()));
   win.on('resize', applyLayout);
   win.on('closed', () => { for (const w of edges.values()) if (!w.isDestroyed()) w.destroy(); edges.clear(); app.quit(); });
@@ -1107,42 +1112,83 @@ ipcMain.handle('login:set', (_e, on) => {
   app.setLoginItemSettings({ openAtLogin: !!on });
   return app.getLoginItemSettings().openAtLogin;
 });
-ipcMain.handle('app:info', () => ({ packaged: app.isPackaged, version: app.getVersion() }));
+ipcMain.handle('app:info', () => ({ packaged: app.isPackaged, version: VERSION }));
 
 // ------------------------------------------------------------------ updates
 // New versions are published on GitHub Releases. Pulse checks at launch and
-// every few hours, downloads quietly, and installs when you close it (or right
-// away from Settings). The copy run from source never updates itself.
-const update = { state: DEV ? 'dev' : 'idle', version: null, percent: 0 };
+// every few hours. Most releases only change Pulse's own files: the launcher
+// downloads just those (a few MB) the next time Pulse starts, on its own update
+// screen. A release that needs a new Electron or launcher comes as the full
+// installer instead, downloaded quietly and installed when you close Pulse.
+// The copy run from source never updates itself.
+const update = { state: DEV ? 'dev' : 'idle', version: null, percent: 0, size: 0, delta: false };
 let updater = null;
+let toldVersion = null;
 function sendUpdate() { if (ui) ui.webContents.send('update', update); if (tray) tray.setContextMenu(trayMenu()); }
-function setupUpdates() {
-  if (DEV) return;
-  try { updater = require('electron-updater').autoUpdater; } catch (e) { console.log('[pulse] updater missing', e.message); return; }
+function mb(b) { return b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`; }
+
+// the full installer (electron-updater)
+function fullUpdater() {
+  if (updater) return updater;
+  try { updater = require('electron-updater').autoUpdater; } catch (e) { console.log('[pulse] updater missing', e.message); return null; }
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
   updater.on('checking-for-update', () => { update.state = 'checking'; sendUpdate(); });
   updater.on('update-not-available', () => { update.state = 'latest'; sendUpdate(); });
-  updater.on('update-available', (i) => { update.state = 'downloading'; update.version = i.version; update.percent = 0; sendUpdate(); });
+  updater.on('update-available', (i) => { Object.assign(update, { state: 'downloading', version: i.version, percent: 0, delta: false }); sendUpdate(); });
   updater.on('download-progress', (p) => { update.percent = Math.round(p.percent || 0); sendUpdate(); });
   updater.on('update-downloaded', (i) => {
-    update.state = 'ready'; update.version = i.version; sendUpdate();
+    Object.assign(update, { state: 'ready', version: i.version, delta: false }); sendUpdate();
     if (ui) ui.webContents.send('toast', `Pulse ${i.version} is ready. It installs when you close Pulse, or restart now from Settings.`, 9000);
   });
   updater.on('error', (e) => { console.log('[pulse] update error', e && e.message); update.state = 'error'; sendUpdate(); });
-  const check = () => updater.checkForUpdates().catch(() => {});
-  setTimeout(check, 8000);
-  setInterval(check, 4 * 3600 * 1000);
+  return updater;
+}
+
+async function checkUpdates() {
+  if (DEV) return;
+  if (!CORE) { const u = fullUpdater(); if (u) u.checkForUpdates().catch(() => {}); return; }
+  if (update.state === 'checking' || update.state === 'downloading' || (update.state === 'ready' && !update.delta)) return;
+  const was = { ...update };
+  update.state = 'checking'; sendUpdate();
+  let r;
+  try { r = await CORE.check(); } catch (e) { console.log('[pulse] update check failed', e && e.message); r = { state: 'error' }; }
+  if (r.state === 'ready') {
+    Object.assign(update, { state: 'ready', version: r.version, size: r.size || 0, delta: true, percent: 0 });
+    sendUpdate();
+    if (toldVersion !== r.version && ui) {
+      toldVersion = r.version;
+      ui.webContents.send('toast', `Pulse ${r.version} is ready${update.size ? ` (${mb(update.size)})` : ''}. It installs next time Pulse starts, or restart now from Settings.`, 9000);
+    }
+  } else if (r.state === 'full') {
+    const u = fullUpdater();
+    if (u) u.checkForUpdates().catch(() => {}); else { update.state = 'error'; sendUpdate(); }
+  } else if (r.state === 'latest') {
+    update.state = 'latest'; sendUpdate();
+  } else {
+    // offline: keep an update we already found
+    Object.assign(update, was.state === 'ready' ? was : { state: 'error' });
+    sendUpdate();
+  }
+}
+function installUpdate() {
+  if (update.state !== 'ready') return;
+  app.isQuitting = true;
+  if (update.delta && CORE) setImmediate(() => CORE.restart(update.version));
+  else if (updater) setImmediate(() => updater.quitAndInstall(false, true));
+}
+function setupUpdates() {
+  if (DEV) return;
+  setTimeout(checkUpdates, 8000);
+  setInterval(checkUpdates, 4 * 3600 * 1000);
 }
 ipcMain.handle('update:get', () => update);
-ipcMain.handle('update:check', () => { if (updater) updater.checkForUpdates().catch(() => {}); return update; });
-ipcMain.handle('update:install', () => {
-  if (updater && update.state === 'ready') { app.isQuitting = true; setImmediate(() => updater.quitAndInstall(false, true)); }
-  return true;
-});
+ipcMain.handle('update:check', () => { checkUpdates(); return update; });
+ipcMain.handle('update:install', () => { installUpdate(); return true; });
 
 // ---------------------------------------------------------------------- app
-if (!app.requestSingleInstanceLock()) {
+// (under the launcher, it already holds the one-Pulse-at-a-time lock)
+if (!CORE && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
