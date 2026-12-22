@@ -46,6 +46,7 @@ main.js            window, built-in YouTube Music / SoundCloud pages, starts the
 helper/server.py   reads what other apps play (Windows media API), hears the beat,
                    gets synced lyrics (lrclib.net), song search (Apple's free catalog)
 renderer/          the screen (HTML/CSS/JS)
+                   scenes.js draws the full-screen lyric styles (Mix, Drift, Giant, Page) on the graphics card
 scripts/build.js   builds pulse-helper.exe (PyInstaller), packs Pulse into core.asar, builds the
                    installer (electron-builder); on release uploads only the changed files
 scripts/delta.js   file lists with hashes, and the release's pulse-manifest.json

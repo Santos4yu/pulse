@@ -2022,3 +2022,54 @@ body.theme-clear.sc #queue { bottom: calc(var(--cb) + 124px); }
 #sleep-menu { right: calc((100vw - var(--bar-w)) / 2 - 10px); width: 330px; padding: 12px 14px; }
 #sleep-menu .menu-head { padding-left: 0; }
 #sleep-left { margin-top: 8px; }
+
+/* ================================================= full-screen lyric scenes (v1.0.14) */
+/* scenes.js draws the words over the whole window; the picture, clock and
+   covers step aside, and the controls come up when the mouse moves. */
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; opacity: 0; transition: opacity .6s ease; }
+body.scene #scene { opacity: 1; }
+#np-card { transition: opacity .6s ease; }
+body.scene #stage, body.scene #glow-top, body.scene #glow-bottom, body.scene #glow, body.scene #trails, body.scene .trails-halo { opacity: 0; }
+body.scene #stage, body.scene #stage * { pointer-events: none !important; }
+#stage { transition: opacity .5s ease; }
+body.scene.idle #np-card { opacity: 0; pointer-events: none; }
+body.scene.idle #np-card * { pointer-events: none; }
+body.scene.idle #toast { bottom: 36px; }
+
+/* their tiles in the style picker */
+.ls-full { position: absolute; right: 9px; bottom: 8px; font-size: 9.5px; font-weight: 600; color: rgba(255,255,255,.6); text-shadow: 0 1px 5px rgba(0,0,0,.8); }
+.lyr-prev.is-scene { inset: 0; font-size: 20px;
+  background: radial-gradient(60% 70% at 0% 100%, rgba(var(--l1), .5), transparent 70%), radial-gradient(50% 60% at 100% 0%, rgba(var(--l2), .4), transparent 70%), #050508; }
+.lyr-prev.is-scene .ly.cur { position: absolute; inset: 0; display: block; max-width: none; filter: none; text-transform: none; letter-spacing: -.02em; font-stretch: normal; }
+.lyr-prev.is-scene .ly.cur span { position: absolute; left: 50%; top: 44%; background: none; -webkit-background-clip: border-box; background-clip: border-box;
+  color: #fff; white-space: nowrap; animation: none; opacity: 0; translate: -50% -50%; transition: opacity .16s ease-out, scale .3s cubic-bezier(.23,1,.32,1), translate .3s cubic-bezier(.23,1,.32,1); }
+.lyr-prev.is-scene .ly.cur span.hit { animation: none; }
+.lstyle-drift.is-scene .ly.cur, .lstyle-mix.is-scene .ly.cur { font-family: "PX Playfair", Georgia, serif; font-weight: 800; }
+.lstyle-drift.is-scene .ly.cur span { font-size: 25px; scale: .5; }
+.lstyle-drift.is-scene .ly.cur span.hit { opacity: .3; scale: .42; color: rgb(var(--l2)); translate: -95% -165%; }
+.lstyle-drift.is-scene .ly.cur span.hit:nth-child(2) { opacity: .45; scale: .48; translate: 25% -150%; }
+.lstyle-drift.is-scene .ly.cur span.hit:nth-child(3) { opacity: .7; scale: .6; translate: -110% -115%; }
+.lstyle-drift.is-scene .ly.cur span.hit.now { opacity: 1; scale: 1; color: #fff; translate: -50% -50%; text-shadow: 0 0 12px rgba(var(--l1), .8); }
+.lstyle-drift.is-scene::after { content: ""; position: absolute; left: 22%; right: 22%; bottom: 0; height: 46%; transform: perspective(70px) rotateX(38deg); transform-origin: 50% 100%;
+  background: repeating-linear-gradient(90deg, transparent 0 5px, rgba(var(--l1), .75) 9px 11px, transparent 15px 17px); filter: blur(2px);
+  -webkit-mask-image: linear-gradient(transparent, #000 70%); mask-image: linear-gradient(transparent, #000 70%); }
+.lstyle-giant.is-scene .ly.cur { font-family: "PX Montserrat", var(--ui); font-weight: 900; }
+.lstyle-giant.is-scene .ly.cur span { font-size: 58px; line-height: 1; letter-spacing: -.05em; color: rgb(var(--l1)); scale: 1.06; transition-duration: .05s, .3s, .3s; }
+.lstyle-giant.is-scene .ly.cur span.now { opacity: 1; scale: 1; }
+.lyr-prev.lstyle-page.is-scene { background: radial-gradient(60% 70% at 0% 100%, rgba(var(--l1), .55), transparent 70%), linear-gradient(#d6dbee, #b9c1da); }
+.lstyle-page.is-scene .ly.cur { font-family: "PX Montserrat", var(--ui); font-weight: 900; }
+.lstyle-page.is-scene .ly.cur span { font-size: 19px; color: #0a0a10; padding: 2px 7px; background: rgba(var(--l1), 1); }
+.lstyle-page.is-scene .ly.cur span.now { opacity: 1; }
+.lstyle-page.is-scene::before, .lstyle-page.is-scene::after { content: "and every light in town is on"; position: absolute; left: 0; right: 0; top: 14px; text-align: center; font: 800 10px "PX Montserrat", sans-serif; color: rgba(10,10,16,.75); filter: blur(1.1px); }
+.lstyle-page.is-scene::after { content: "we were only passing through"; top: 70px; }
+.ls-tile[data-v="page"] .ls-name, .ls-tile[data-v="page"] .ls-full { color: #14141c; text-shadow: none; }
+/* Mix: one word in each of the three */
+.lstyle-mix.is-scene { background: linear-gradient(90deg, transparent 66.6%, #cdd3e8 0), radial-gradient(60% 70% at 0% 100%, rgba(var(--l1), .5), transparent 70%), #050508 !important; }
+.lstyle-mix.is-scene .ly.cur span { opacity: .35; transition: opacity .16s ease-out; }
+.lstyle-mix.is-scene .ly.cur span.now { opacity: 1; }
+.lstyle-mix.is-scene .ly.cur span:nth-child(1) { left: 16.6%; font-size: 19px; }
+.lstyle-mix.is-scene .ly.cur span:nth-child(2) { left: 50%; font: 900 32px/1 "PX Montserrat", sans-serif; letter-spacing: -.05em; color: rgb(var(--l1)); }
+.lstyle-mix.is-scene .ly.cur span:nth-child(3) { left: 83.3%; font: 900 13px "PX Montserrat", sans-serif; color: #0a0a10; background: rgb(var(--l1)); padding: 2px 5px; }
+.lstyle-mix.is-scene .ly.cur span:nth-child(4) { display: none; }
+.ls-tile[data-v="mix"] .ls-full { color: #14141c; text-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .lyr-prev.is-scene .ly.cur span { transition: opacity .16s ease-out; } }

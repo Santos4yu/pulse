@@ -622,6 +622,7 @@ function showLyrics(src) {
   const has = !!(lyricLines && lyricLines.length);
   body.classList.toggle('show-lyrics', lyricsOn && has);
   setLyricRows('', '', '');
+  sceneSong(src);
   const msg = !lyricsOn ? '' : { loading: 'Looking for lyrics…', none: 'No synced lyrics for this one' }[status] || '';
   $('lyrics-status').textContent = has ? '' : msg;
   if (overlay === 'ol') showTiming();
@@ -654,6 +655,7 @@ function lineSpan(i) {
 }
 
 function setLyricRows(prev, cur, next) {
+  if (lyricLayout() === 'scene') return sceneLine(-1);
   if (lyricLayout() === 'rows') return posterRows(cur);
   const box = $('lyrics-big');
   box.querySelector('.prev').textContent = prev;
@@ -678,6 +680,7 @@ function setLyricRows(prev, cur, next) {
 
 function lightWord(k, p) {
   k.lit = true; k.at = p;
+  if (k.hit) { k.hit(); return; }               // a full-screen scene draws the word itself
   k.el.classList.add('hit');
   if (singAlong.last) singAlong.last.classList.remove('now');
   k.el.classList.add('now'); singAlong.last = k.el;
@@ -707,6 +710,7 @@ function singAlong(p) {
         waiting = true;
       }
     }
+    if (!k.el) continue;
     const v = k.lit ? Math.min(1, (p - k.at) / len) : 0;
     k.el.style.setProperty('--k', v.toFixed(3));
   }
@@ -718,8 +722,13 @@ function singAlong(p) {
 
 // ---------------------------------------------------- lyric styles
 // "rows" styles turn each line into a little poster of stacked words;
-// "line" styles show the line with the ones before and after it.
+// "line" styles show the line with the ones before and after it;
+// "scene" styles take over the whole screen (scenes.js).
 const LYRIC_STYLES = {
+  mix:     { name: 'Mix',        layout: 'scene' },
+  drift:   { name: 'Drift',      layout: 'scene' },
+  giant:   { name: 'Giant',      layout: 'scene' },
+  page:    { name: 'Page',       layout: 'scene' },
   poster:  { name: 'Poster',     layout: 'rows', max: 11, looks: ['look-serif', 'look-outline', 'look-white', 'look-display', 'look-ital'], anims: ['a-rise', 'a-slide', 'a-pop', 'a-blur', 'a-drop'] },
   marker:  { name: 'Marker',     layout: 'rows', max: 14, rot: 12, looks: ['look-ink', 'look-ink2', 'look-ink-out', 'look-ink'], anims: ['a-write'] },
   block:   { name: 'Block',      layout: 'rows', max: 0, looks: ['look-impact', 'look-impact-w', 'look-impact-out'], anims: ['a-slam'], align: 'center' },
@@ -775,6 +784,64 @@ function lyricFx(id) {
 }
 const OLD_STYLE = { scrawl: 'marker', stack: 'block', karaoke: 'sweep' };
 const lyricLayout = () => (LYRIC_STYLES[lstyle] || LYRIC_STYLES.poster).layout;
+
+// ------------------------------------------------ full-screen scenes
+// While a scene style is on and the song has lyrics, the picture, clock and
+// covers step aside and scenes.js draws the words over the whole window.
+// The controls still come up when the mouse moves.
+let scenes = null, sceneOn = false, sceneSince = -9999, sceneLines = null, sceneTitled = '';
+let lyrPair = [[255, 255, 255], [225, 225, 230]];
+function sceneEngine() { return scenes || (scenes = PulseScenes($('scene'))); }
+const CJK = /[\u3040-\u30ff\u3400-\u9fff]/;
+let segmenter = null;
+function sceneWords(text) {
+  const out = [];
+  for (const w of (text || '').split(/\s+/)) {
+    if (!/[\p{L}\p{N}]/u.test(w)) continue;      // a lone dash or ♪ is not a word
+    if (CJK.test(w) && w.length > 5) {           // Japanese and Chinese are written without spaces
+      segmenter = segmenter || new Intl.Segmenter(undefined, { granularity: 'word' });
+      for (const s of segmenter.segment(w)) { if (s.isWordLike || !out.length) out.push(s.segment); else out[out.length - 1] += s.segment; }
+    } else out.push(w);
+  }
+  return out;
+}
+function sceneLine(i) {
+  karaoke = []; singAlong.last = null;
+  const eng = sceneEngine();
+  if (i < 0 || !lyricLines || !lyricLines[i]) { eng.clear(); return; }
+  const words = sceneWords(lyricLines[i].text);
+  if (!words.length) return;
+  const plan = wordPlan(words);
+  eng.line(i, words, plan, lineSpan(i));
+  karaoke = words.map((w, n) => ({ el: null, hit: () => eng.hit(n), from: plan[n][0], to: plan[n][1], lit: false }));
+}
+// a new song or new lyrics: hand them to the scenes, and let the song introduce itself
+function sceneSong(src) {
+  if (lyricLayout() !== 'scene') return;
+  const eng = sceneEngine();
+  if (lyricLines !== sceneLines) { sceneLines = lyricLines; eng.song(lyricLines); }
+  const t = src.track, key = t ? `${t.title}\u0000${t.artist}` : '';
+  if (key !== sceneTitled) { sceneTitled = key; if (t && !t.ad) eng.title(t.title, t.artist); }
+}
+function sceneFrame(now) {
+  const src = current();
+  const on = lyricLayout() === 'scene' && lyricsOn && !pageOpen && !!src.track && !src.track.ad &&
+    ((lyricLines && lyricLines.length > 0) || src.lyricsStatus === 'loading');
+  if (on !== sceneOn) {
+    sceneOn = on; sceneSince = now;
+    body.classList.toggle('scene', on);
+  }
+  if (!scenes || (!on && now - sceneSince > 700)) return false;
+  let left = Infinity;                           // how long until someone sings again
+  if (body.classList.contains('ly-gap') && lyricLines) {
+    const next = lyricLines.find((l, i) => i > lyricIndex && sceneWords(l.text).length);
+    if (next) left = next.t - (currentPosition() - lyricOffset());
+  }
+  scenes.rest(body.classList.contains('ly-gap'), left);
+  scenes.frame(now, { lvl: shown, kick: shown, playing: src.playing, pair: lyrPair, ui: !body.classList.contains('idle'),
+    sides: body.classList.contains('video') && livePal && now - livePalAt < 3000 ? glide.sides : null });
+  return on && now - sceneSince > 700;           // fully covering: nothing behind it needs drawing
+}
 
 function buildRows(c, text, styleId, rnd) {
   const st = LYRIC_STYLES[styleId];
@@ -856,6 +923,7 @@ function setLyricColors(a, b) {
   const key = `${a}|${b}`;
   if (key === lyricCols) return;
   lyricCols = key;
+  lyrPair = [a, b];
   root.style.setProperty('--l1', a.join(', '));
   root.style.setProperty('--l2', b.join(', '));
 }
@@ -893,6 +961,7 @@ function partner([r, g, b]) {
 
 function highlightLine(i) {
   if (!lyricLines || !lyricLines.length) return;
+  if (lyricLayout() === 'scene') return sceneLine(i);
   const text = (k) => (lyricLines[k] ? lyricLines[k].text || '♪' : '');
   if (i < 0) setLyricRows('', '', text(0));
   else setLyricRows(i > 0 ? text(i - 1) : '', text(i), text(i + 1));
@@ -1211,8 +1280,9 @@ function frame() {
     body.classList.toggle('ly-gap', rest);
   }
   liveColour();
-  ambient.frame(performance.now(), shown);
-  if (trailsOn) trails.frame({ lvl: shown, sides: glide.sides.map((c) => c.map(Math.round)), playing });
+  const covered = sceneFrame(performance.now());
+  if (!covered) ambient.frame(performance.now(), shown);
+  if (trailsOn && !covered) trails.frame({ lvl: shown, sides: glide.sides.map((c) => c.map(Math.round)), playing });
   edgeFrame(playing);
   iconFrame(playing);
   requestAnimationFrame(frame);
@@ -1534,6 +1604,13 @@ function setLyricStyle(v) {
   lyricIndex = -2;   // redraw the current line in the new style
   $('opt-lstyle-name').textContent = LYRIC_STYLES[v].name;
   lyricFx(v);
+  if (LYRIC_STYLES[v].layout === 'scene') {
+    if (!sceneEngine().ok) return setLyricStyle('sweep');   // no 3D graphics on this computer
+    scenes.set(v);
+    const t = current().track;
+    sceneTitled = t ? `${t.title}\u0000${t.artist}` : '';    // mid-song: straight to the words
+    sceneSong(current());
+  }
   document.querySelectorAll('#ls-grid .ls-tile').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
 }
 
@@ -1546,11 +1623,12 @@ function buildPicker() {
     const b = document.createElement('button');
     b.className = 'ls-tile'; b.dataset.v = id;
     const pv = document.createElement('div');
-    pv.className = `lyr lyr-prev lstyle-${id} ${st.layout === 'rows' ? 'is-rows' : 'is-line'}`;
+    pv.className = `lyr lyr-prev lstyle-${id} is-${st.layout === 'rows' ? 'rows' : st.layout}`;
     const cur = document.createElement('div'); cur.className = 'ly cur';
     pv.appendChild(cur);
     if (st.wall) { const wl = document.createElement('div'); wl.className = 'lyr-wall'; wl.innerHTML = '<div style="--age:0">all night</div>'; pv.prepend(wl); }
     b.append(pv, Object.assign(document.createElement('span'), { className: 'ls-name', textContent: st.name }));
+    if (st.layout === 'scene') b.append(Object.assign(document.createElement('span'), { className: 'ls-full', textContent: 'Full screen' }));
     b.addEventListener('click', () => { setLyricStyle(id); toast(`Lyrics: ${st.name}`); });
     grid.appendChild(b);
   }
@@ -1576,10 +1654,11 @@ function playPreviews() {
   previewTimer = setInterval(() => {
     if (overlay !== 'lstyle') { clearInterval(previewTimer); return; }
     step++;
-    sets.forEach((ws) => ws.forEach((k, i) => {
+    sets.forEach((ws, n) => ws.forEach((k, i) => {
       const on = step > i && step <= ws.length + 4;
+      const stay = on && i === ws.length - 1 && LYRIC_STYLES[tiles[n].dataset.v].layout === 'scene';   // a scene never ends on an empty screen
       k.el.classList.toggle('hit', on);
-      k.el.classList.toggle('now', step === i + 1);
+      k.el.classList.toggle('now', step === i + 1 || stay);
       k.el.style.setProperty('--k', on ? 1 : 0);
     }));
     if (step > ws_len(sets) + 5) step = 0;
@@ -2225,6 +2304,13 @@ showSleep();
 if (!localStorage.getItem('pulse.clear.intro')) {
   localStorage.setItem('pulse.clear.intro', '1');
   if (!activeLayout.startsWith('u:')) { selectLayout('clear'); setTimeout(() => toast('New layout: Clear  ·  Settings → Layout to switch back'), 2500); }
+}
+
+// 1.0.14: the full-screen lyrics, shown once; a layout you saved keeps its own style
+if (!localStorage.getItem('pulse.scenes.intro')) {
+  localStorage.setItem('pulse.scenes.intro', '1');
+  if (!activeLayout.startsWith('u:')) setLyricStyle('mix');
+  setTimeout(() => toast(lyricLayout() === 'scene' ? 'New: full-screen lyrics  ·  Settings → Lyric style to change' : 'New: full-screen lyrics  ·  try them in Settings → Lyric style', 6000), 2500);
 }
 
 // ---------------------------------------------------------------- tidy
