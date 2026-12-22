@@ -110,6 +110,7 @@ async function main() {
     '!macro customUnInstall',
     '  ${IfNot} ${isUpdated}',
     '    RMDir /r "$LOCALAPPDATA\\Pulse\\versions"',
+    '    RMDir /r "$APPDATA\\pulse\\words"',        // the word timing model and the times it learned
     '  ${EndIf}',
     '!macroend', '',
   ].join('\r\n'));

@@ -32,6 +32,14 @@ comes as the full installer instead, downloaded in the background.)
 - `Space` play/pause · `Ctrl+→` next · `Ctrl+←` previous · `L` big lyrics · `F11` full screen
 - Settings (gear): start with Windows, clear Continue Playing.
 
+### Exact word timing
+Synced lyrics only say when each *line* starts. With **Settings → Lyrics → Exact word timing** on,
+Pulse listens while a song plays and finds when each word is sung. The first play lines the song up,
+and from the next play every word is known from the start. It needs one 367 MB download (a speech
+model) and about 1 GB of memory while it is learning a song. Everything runs on your PC: the sound
+is scored and thrown away, only the word times are kept. Very loud or heavily layered songs can be
+too hard to follow; those keep the usual timing.
+
 ## Develop
 ```
 npm start        # run from source (needs the Python env, see Start Pulse.cmd)
@@ -45,12 +53,21 @@ launcher/          what Pulse.exe starts first: file-by-file updates, the update
 main.js            window, built-in YouTube Music / SoundCloud pages, starts the helper
 helper/server.py   reads what other apps play (Windows media API), hears the beat,
                    gets synced lyrics (lrclib.net), song search (Apple's free catalog)
+helper/ear.py      exact word timing: hands over the sound, keeps the word times, fetches the model
+helper/words.py    the matcher (own process): finds when each word of the lyrics is sung
 renderer/          the screen (HTML/CSS/JS)
                    scenes.js draws the full-screen lyric styles (Mix, Drift, Giant, Page) on the graphics card
 scripts/build.js   builds pulse-helper.exe (PyInstaller), packs Pulse into core.asar, builds the
                    installer (electron-builder); on release uploads only the changed files
 scripts/delta.js   file lists with hashes, and the release's pulse-manifest.json
 ```
+
+## Speech model
+
+Exact word timing uses Meta's [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr)
+CTC 300M model (Apache-2.0), in the 8-bit ONNX version published as
+[SajayR/omniasr-ctc-300m-forced-aligner](https://huggingface.co/SajayR/omniasr-ctc-300m-forced-aligner).
+It is not part of Pulse's download; Pulse fetches that exact version and checks it when you turn the feature on.
 
 ## Fonts
 

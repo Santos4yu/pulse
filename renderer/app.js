@@ -37,11 +37,16 @@ let videoBg = localStorage.getItem('pulse.videobg') !== 'off';   // music video 
 let bgShown = null;                  // service whose video is behind the screen now
 let volume = 1, volDragging = false, volBeforeMute = 0.7;
 let accent = [255, 61, 139];
+// exact word timing (further down): what the helper says about it, and the song it is learning
+const EXACT_LEAD = 0.02;                           // words need a moment to appear
+const ear = { state: '', pct: 0, mb: 367, error: '', slow: false, key: '', sig: '', hold: 0, last: null, heard: 0, swap: -9999 };
+const exactOn = () => localStorage.getItem('pulse.exact') === 'on';
 
 // ------------------------------------------------------------ helper link
 function connect() {
   ws = new WebSocket(`ws://127.0.0.1:${window.pulse.port}`);
   ws.onmessage = (e) => handle(JSON.parse(e.data));
+  ws.onopen = () => earHello();
   ws.onclose = () => setTimeout(connect, 1000);
   ws.onerror = () => ws.close();
 }
@@ -77,6 +82,8 @@ function handle(msg) {
         usePickedLyrics(inside);
       }
       break;
+    case 'words_state': earState(msg); break;
+    case 'words': earWords(msg); break;
     case 'lyrics_options': showLyricOptions(msg); break;
     case 'lyrics_pick': takePickedLyrics(msg); break;
     case 'audio_out': audioOut = { name: msg.name || '', bt: !!msg.bt }; showTiming(); break;
@@ -624,7 +631,8 @@ function renderCards() {
 
 // ---------------------------------------------------------------- lyrics
 function showLyrics(src) {
-  lyricLines = src.track ? src.lyrics : null;
+  earFollow(src);
+  lyricLines = src.track ? src.timed || src.lyrics : null;
   lyricIndex = -2;
   const status = src.track ? src.lyricsStatus : 'idle';
   const has = !!(lyricLines && lyricLines.length);
@@ -655,11 +663,31 @@ function wordPlan(words) {
 }
 function lineSpan(i) {
   const line = lyricLines[i], nl = lyricLines[i + 1];
+  if (line.w) return Math.max(0.35, line.e - line.t);      // heard: this is how long it really takes
   const gap = (nl ? nl.t : line.t + 5) - line.t;
   const syl = (line.text || '').split(/\s+/).filter(Boolean).reduce((n, w) => n + syllables(w), 0);
   const natural = syl * 0.28 + 0.5;               // how long it takes to sing at a normal pace
   if (gap <= 4.5) return Math.max(0.35, gap * 0.9);
   return Math.max(Math.min(gap * 0.9, natural), Math.min(gap * 0.5, 4));
+}
+
+// When each word of line i is due, as fractions of the line: heard (exact word
+// timing) or estimated from its syllables.
+let lineNow = -1;
+function linePlan(i, words) {
+  const l = lyricLines && lyricLines[i];
+  if (!l || !l.w || !words.length) return wordPlan(words);
+  const at = [];
+  let k = 0, u = 0;
+  for (const w of words) {
+    const a = l.text.indexOf(w, k);
+    if (a < 0) return wordPlan(words);             // not this line's text (a style preview)
+    k = a + w.length;
+    while (u < l.w.length && l.w[u][0] < a) u++;
+    at.push(u < l.w.length && l.w[u][0] < k ? l.w[u][1] : at.length ? at[at.length - 1] + 0.05 : l.t);
+  }
+  const span = lineSpan(i), f = (t) => Math.max(0, Math.min(1, (t - l.t) / span));
+  return at.map((t, n) => [f(t), Math.max(f(t) + 0.01, Math.min(n + 1 < at.length ? f(at[n + 1]) : 1, f(t + 2.5)))]);
 }
 
 function setLyricRows(prev, cur, next) {
@@ -672,7 +700,7 @@ function setLyricRows(prev, cur, next) {
   c.innerHTML = '';
   karaoke = []; singAlong.last = null;
   const words = cur.split(/\s+/).filter(Boolean);
-  const plan = wordPlan(words);
+  const plan = linePlan(lineNow, words);
   words.forEach((w, i) => {
     if (i) c.appendChild(document.createTextNode(' '));
     const s = document.createElement('span');
@@ -696,15 +724,16 @@ function lightWord(k, p) {
 function singAlong(p) {
   if (!karaoke.length || !lyricLines || lyricIndex < 0) return;
   if (lineState.idx !== lyricIndex) lineState = { idx: lyricIndex, drift: 0, last: null };
-  const start = lyricLines[lyricIndex].t, span = lineSpan(lyricIndex);
+  // a line keeps the times it started with, even when better ones arrive halfway through
+  const { t0: start = lyricLines[lyricIndex].t, span = lineSpan(lyricIndex), exact } = karaoke;
   const now = performance.now();
-  let onset = now - vocalAt < 90 && vocalAt !== vocalUsed;   // a syllable was just sung
+  let onset = !exact && now - vocalAt < 90 && vocalAt !== vocalUsed;   // a syllable was just sung
   // drums, ad-libs and backing vocals make onsets too, so an onset may only pull a
   // word in a little early, and the line can only lean late (a singer behind the beat)
   const nudge = (d) => { lineState.drift = Math.max(-0.08, Math.min(0.35, lineState.drift + d * 0.5)); };
   let waiting = true;
   for (const k of karaoke) {
-    const est = start + k.from * span + lineState.drift;
+    const est = start + k.from * span + (exact ? -EXACT_LEAD : lineState.drift);
     const len = Math.max(0.12, (k.to - k.from) * span);
     if (!k.lit && waiting) {
       waiting = false;                                // words light in order, one at a time
@@ -819,7 +848,7 @@ function sceneLine(i) {
   if (i < 0 || !lyricLines || !lyricLines[i]) { eng.clear(); return; }
   const words = sceneWords(lyricLines[i].text);
   if (!words.length) return;
-  const plan = wordPlan(words);
+  const plan = linePlan(i, words);
   eng.line(i, words, plan, lineSpan(i));
   karaoke = words.map((w, n) => ({ el: null, hit: () => eng.hit(n), from: plan[n][0], to: plan[n][1], lit: false }));
 }
@@ -862,7 +891,7 @@ function buildRows(c, text, styleId, rnd) {
   if (row.length) rows.push(row);
   c.dataset.align = st.align || ['left', 'center', 'right', 'center'][Math.floor(rnd() * 4)];
   c.style.setProperty('--fit', Math.min(1, 3.6 / rows.length).toFixed(2));
-  const plan = wordPlan(words);
+  const plan = linePlan(lineNow, words);
   const out = [];
   let wi = 0, lastLook = '';
   rows.forEach((r, ri) => {
@@ -969,6 +998,11 @@ function partner([r, g, b]) {
 
 function highlightLine(i) {
   if (!lyricLines || !lyricLines.length) return;
+  lineNow = i;
+  drawLine(i);
+  if (i >= 0) Object.assign(karaoke, { t0: lyricLines[i].t, span: lineSpan(i), exact: !!lyricLines[i].w });
+}
+function drawLine(i) {
   if (lyricLayout() === 'scene') return sceneLine(i);
   const text = (k) => (lyricLines[k] ? lyricLines[k].text || '♪' : '');
   if (i < 0) setLyricRows('', '', text(0));
@@ -989,15 +1023,16 @@ function introOffset(s) {
 // for the song are timed differently, so it doesn't carry over to them).
 const lyrId = (s) => String(s.lyricsId || '');
 const timedToTrack = (s) => lyrId(s).startsWith('ytm:');   // YouTube Music's lyrics for this very recording
+const offId = (s) => (s.timed ? `ear:${lyrId(s)}` : lyrId(s));   // times heard by ear need no old correction
 function manualOffset(s) {
   if (!s || !s.track) return 0;
-  try { const o = JSON.parse(localStorage.getItem(`pulse.offset2.${lyrKey(s.track)}`) || 'null'); if (o && o.id === lyrId(s)) return Number(o.v) || 0; } catch {}
+  try { const o = JSON.parse(localStorage.getItem(`pulse.offset2.${lyrKey(s.track)}`) || 'null'); if (o && o.id === offId(s)) return Number(o.v) || 0; } catch {}
   return 0;
 }
 function setManualOffset(s, v) {
   const key = `pulse.offset2.${lyrKey(s.track)}`;
   if (Math.abs(v) < 0.005) localStorage.removeItem(key);
-  else localStorage.setItem(key, JSON.stringify({ id: lyrId(s), v }));
+  else localStorage.setItem(key, JSON.stringify({ id: offId(s), v }));
 }
 function lyricDelay() {
   const v = localStorage.getItem('pulse.lyrdelay');
@@ -1007,6 +1042,7 @@ function lyricDelay() {
 function contentOffset() {
   const s = current();
   if (!s.track) return 0;
+  if (s.timed) return manualOffset(s);
   return introOffset(s) + manualOffset(s) + syncShift(s.track);
 }
 function lyricOffset() {
@@ -1273,7 +1309,8 @@ function frame() {
     if (dt !== durText) { durText = dt; $('t-dur').textContent = dt; }
     const lp = p - lyricOffset();
     const i = findLine(lp + LYRIC_LEAD);
-    if (i !== lyricIndex) { lyricIndex = i; if (lyricsOn) highlightLine(i); }
+    // better times just came in: a line that is already up stays, it doesn't step back
+    if (i !== lyricIndex && !(i === lyricIndex - 1 && performance.now() - ear.swap < 1500)) { lyricIndex = i; if (lyricsOn) highlightLine(i); }
     if (lyricsOn) singAlong(lp);
     // before the singing starts and in long instrumental parts, show the covers instead
     const nextT = lyricLines && lyricLines.length ? (lyricIndex < 0 ? lyricLines[0].t : lyricLines[lyricIndex + 1] && !(lyricLines[lyricIndex].text || '').trim() ? lyricLines[lyricIndex + 1].t : null) : null;
@@ -1844,7 +1881,7 @@ document.querySelectorAll('#opt-bgmotion button').forEach((b) => b.classList.tog
 // the sung parts of the lyrics up against that, and when they are clearly off
 // (half a second or more, with one clear answer) it moves them to match.
 const sync = { key: '', sum: null, cnt: null, heard: 0, at: 0, locked: false, fixes: 0, rev: 0 };
-const autoSyncOn = () => localStorage.getItem('pulse.autosync2') === 'on';
+const autoSyncOn = () => localStorage.getItem('pulse.autosync2') === 'on' && !exactOn();   // exact word timing does this better
 let syncMemo = { k: '', v: 0 };
 function syncShift(t) {
   const s = current();
@@ -1927,6 +1964,115 @@ function syncCheck(s) {
   showTiming();
   toast(`Lyrics matched to the singing · moved ${Math.abs(bd).toFixed(1)}s ${bd > 0 ? 'later' : 'earlier'}`);
 }
+
+// ------------------------------------------------------- exact word timing
+// The helper listens to the song that plays and finds when each word is sung
+// (helper/words.py). While it learns, lines it has heard are exact, the others
+// are moved by how far off the lyrics turned out to be, and a repeated line
+// (the chorus) takes the rhythm it had the first time. The next time the song
+// plays, every word is known from the start.
+function earHello() {
+  command('words_on', { on: exactOn() });
+  ear.sig = '';
+  earFollow(current());
+}
+// tell the helper which song and lyrics are up
+function earFollow(src) {
+  const t = src.track;
+  const ok = exactOn() && t && !t.ad && src.lyrics && src.lyrics.length >= 4;
+  const rec = src === inside ? inside.vid || Math.round(src.dur || 0) : Math.round((src.dur || 0) / 2);   // which recording
+  const key = ok ? `${lyrKey(t)}\u0000${rec}` : '', sig = ok ? `${key}|${lyrId(src)}|${src.lyrics.length}` : '';
+  if (sig === ear.sig) return;
+  src.timed = null; src.ear = null;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  Object.assign(ear, { sig, key, last: null, heard: 0, hold: performance.now() + 800 });
+  command('words_song', ok ? { key, id: lyrId(src), dur: src.dur || 0, shift: contentOffset(), steady: src === inside, lines: src.lyrics.map((l) => ({ t: l.t, text: l.text || '' })) } : {});
+}
+setInterval(() => {
+  if (!ear.sig || ear.state !== 'ready' || !exactOn()) return;
+  earFollow(current());                            // the length of the song can come in late
+  const s = current(), now = performance.now(), p = currentPosition();
+  // a jump (seek, skip, buffering): the sound follows a moment later, so wait for it
+  if (ear.last && Math.abs(p - ear.last.p - (s.playing ? (now - ear.last.now) / 1000 : 0)) > 0.35) ear.hold = now + 1500;
+  ear.last = { p, now };
+  command('words_at', { key: ear.key, pos: p, ts: Date.now(), playing: !!s.playing && now >= ear.hold });
+}, 500);
+function earWords(msg) {
+  const s = current();
+  if (!ear.key || msg.key !== ear.key || String(msg.id || '') !== lyrId(s) || !s.lyrics) return;
+  s.ear = s.ear || {};
+  s.ear[msg.saved ? 'saved' : 'live'] = { shift: msg.shift, lines: new Map(msg.lines.filter((l) => l.ok && l.w.length).map((l) => [l.i, l])) };
+  if (!msg.saved) ear.heard = msg.heard || 0;
+  const was = lyricLines;
+  s.timed = earLines(s.lyrics, s.ear, s === inside);
+  if (sceneLines === was) sceneLines = s.timed;    // same song: the scene carries on
+  if (was) lyricLines = s.timed;
+  ear.swap = performance.now();
+  showTiming();
+}
+function earLines(lines, { saved, live }, steady) {
+  const shift = live ? live.shift : saved.shift;
+  const drift = live && saved && !steady ? live.shift - saved.shift : 0;   // other apps' clocks differ a little each time
+  const seen = new Map();
+  const out = lines.map((l, i) => {
+    const h = live && live.lines.get(i), k = h || (saved && saved.lines.get(i)), d = h ? 0 : drift;
+    if (!k) return { ...l, t: l.t + shift };
+    const wide = /[\ud800-\udfff]/.test(l.text) ? [...l.text] : null;      // the helper counts an emoji as one letter
+    const w = k.w.map(([c, t]) => [wide ? wide.slice(0, c).join('').length : c, t + d]);
+    const r = { ...l, t: w[0][1], e: k.e + d, w };
+    if (!seen.has(l.text)) seen.set(l.text, r);
+    return r;
+  });
+  out.forEach((l, i) => {
+    const like = !l.w && l.text && seen.get(l.text);
+    if (like) {
+      const len = like.e - like.t, room = (out[i + 1] ? out[i + 1].t : l.t + 9) - l.t;
+      if (room > len * 0.8) { l.w = like.w.map(([c, t]) => [c, t - like.t + l.t]); l.e = l.t + len; }
+    }
+    if (!i) return;
+    const p = out[i - 1];
+    const from = Math.max(l.t, (l.text || '').trim() || !p.w ? p.t + 0.05 : p.e + 0.1);   // lines stay in order
+    if (from !== l.t && !l.w) l.t = from; else if (l.t < p.t) p.t = l.t - 0.05;
+  });
+  return out;
+}
+const earSays = (s) => {
+  const sung = s.timed.filter((l) => (l.text || '').trim()), known = sung.filter((l) => l.w).length;
+  return known >= sung.length * 0.95 ? 'Every word timed by ear.' : `Learning this song by ear: ${Math.round(known * 100 / Math.max(1, sung.length))}% of the lines are exact.`;
+};
+function earState(msg) {
+  const was = ear.state;
+  Object.assign(ear, { state: msg.state, pct: msg.pct, mb: msg.mb, error: msg.error, slow: msg.slow });
+  if (msg.state === 'missing' && !exactOn() && !localStorage.getItem('pulse.exact.hint')) {
+    localStorage.setItem('pulse.exact.hint', '1');
+    setTimeout(() => toast('New: exact word timing. Turn it on in Settings, under Lyrics', 8000), 8000);
+  }
+  if (msg.state === 'ready' && was === 'downloading') toast('Exact word timing is ready. It learns each song as you play it', 6000);
+  showExact();
+}
+function showExact() {
+  if (!$('opt-exact')) return;
+  const on = exactOn(), st = ear.state;
+  $('opt-exact').checked = on;
+  $('opt-exact-note').textContent = on && st === 'downloading' ? `Downloading… ${ear.pct}% of ${ear.mb} MB`
+    : on && st === 'error' ? ear.error
+      : on && ear.slow ? 'This PC can’t keep up with it while music plays, so it’s resting.'
+        : on && st === 'ready' ? 'On. The first play lines a song up; from the next play on, every word is exact.'
+          : `Pulse listens as a song plays and learns when each word is sung. ${st === 'ready' ? '' : `One download of ${ear.mb} MB. `}Nothing it hears leaves this PC.`;
+  const again = on && (st === 'error' || st === 'missing'), del = !on && st === 'ready';
+  $('opt-exact-do').classList.toggle('hidden', !again && !del);
+  $('opt-exact-do').textContent = again ? 'Download again' : `Delete the download (${ear.mb} MB)`;
+  $('opt-autosync').closest('label').classList.toggle('hidden', on || localStorage.getItem('pulse.autosync2') !== 'on');
+}
+$('opt-exact').addEventListener('change', (e) => {
+  localStorage.setItem('pulse.exact', e.target.checked ? 'on' : 'off');
+  const s = current();
+  if (!e.target.checked) { s.timed = null; s.ear = null; }
+  earHello();
+  if (e.target.checked && ear.state !== 'ready') command('words_get');
+  showLyrics(s); showTiming();
+});
+$('opt-exact-do').addEventListener('click', () => command(exactOn() ? 'words_get' : 'words_remove'));
 
 // ------------------------------------------------------------- other lyrics
 // lrclib often has a song timed by several people, or timed to another cut of
@@ -2021,7 +2167,7 @@ function showTiming() {
   if ($('ol-off')) $('ol-off').textContent = t ? secs(manualOffset(s)) : 'On time';
   if ($('ol-sync')) {
     const v = t ? syncShift(t) : 0, intro = t ? introOffset(s) : 0;
-    $('ol-sync').textContent = !t || !s.lyrics || !s.lyrics.length ? '' : [
+    $('ol-sync').textContent = !t || !s.lyrics || !s.lyrics.length ? '' : s.timed ? earSays(s) : [
       timedToTrack(s) ? 'From YouTube Music, timed to this exact recording.' : 'From lrclib, timed by fans to a copy of this song.',
       intro ? `Music video: the song starts ${intro.toFixed(1)}s in` : '',
       v ? `Matched to the singing: ${Math.abs(v).toFixed(1)}s ${v > 0 ? 'later' : 'earlier'}` : '',
@@ -2030,6 +2176,7 @@ function showTiming() {
   const set = localStorage.getItem('pulse.lyrdelay');
   if ($('opt-delay')) $('opt-delay').textContent = set != null && set !== '' ? secs(Number(set) || 0) : audioOut.bt ? 'Auto · 0.18s (Bluetooth)' : 'Auto · none';
   if ($('opt-autosync')) $('opt-autosync').checked = autoSyncOn();
+  showExact();
 }
 document.querySelectorAll('[data-ol]').forEach((b) => b.addEventListener('click', () => nudgeLyrics(Number(b.dataset.ol))));
 document.querySelectorAll('[data-delay]').forEach((b) => b.addEventListener('click', () => {

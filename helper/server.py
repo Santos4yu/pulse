@@ -17,6 +17,11 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
+if "--words" in sys.argv:          # the matcher for exact word timing: its own process (see ear.py)
+    import words
+    words.main()
+    sys.exit()
+
 import numpy as np
 import websockets
 from winrt.windows.media.control import (
@@ -24,6 +29,8 @@ from winrt.windows.media.control import (
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
 )
 from winrt.windows.storage.streams import DataReader
+
+from ear import Ear
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("PULSE_PORT") or 8765)
@@ -731,6 +738,7 @@ def audio_thread(loop):
             flux_avg, last_onset = 0.0, 0.0
             while True:
                 data = stream.read(chunk, exception_on_overflow=False)
+                heard_at = time.time()
                 x = np.frombuffer(data, dtype=np.float32)
                 side = None
                 if ch > 1:
@@ -739,6 +747,8 @@ def audio_thread(loop):
                     side = (st[:, 0] - st[:, 1]) * 0.5
                 if len(x) < chunk:
                     continue
+                if ear:
+                    ear.hear(x, rate, heard_at)
                 spec = np.abs(np.fft.rfft(x * window))
                 # the lead voice sits in the middle of the mix: take away what is
                 # different between left and right (wide guitars, pads, reverb)
@@ -816,6 +826,12 @@ async def handler(ws):
             if cmd in ("lyrics_options", "lyrics_pick"):
                 asyncio.create_task(other_lyrics(ws, msg))
                 continue
+            if cmd and cmd.startswith("words_"):
+                try:
+                    word_command(cmd, msg)
+                except Exception as e:
+                    log("word timing:", e)
+                continue
             if cmd == "set_option":
                 key, value = msg.get("key"), msg.get("value")
                 if key in options:
@@ -851,6 +867,20 @@ async def handler(ws):
                 log("control error:", e)
     finally:
         clients.discard(ws)
+
+
+def word_command(cmd, msg):
+    """Exact word timing: the switch, its model, and what the screen is playing."""
+    if cmd == "words_at":
+        ear.at(msg)
+    elif cmd == "words_song":
+        ear.listen(msg)
+    elif cmd == "words_on":
+        ear.switch(msg.get("on"))
+    elif cmd == "words_get":
+        ear.fetch()
+    elif cmd == "words_remove":
+        ear.remove()
 
 
 def read_config():
@@ -1011,8 +1041,14 @@ async def handle_search(ws, cmd, msg):
         await ws.send(json.dumps({"type": "search_error", "message": "Something went wrong with search."}))
 
 
+ear = None
+
+
 async def main():
+    global ear
     loop = asyncio.get_running_loop()
+    ear = Ear(os.environ.get("PULSE_WORDS") or os.path.join(os.path.dirname(CONFIG_PATH), "words"),
+              lambda m: asyncio.run_coroutine_threadsafe(broadcast(m), loop), log)
     forget_old_spotify_keys()
     options["follow_videos"] = bool(read_config().get("follow_videos", False))
     threading.Thread(target=audio_thread, args=(loop,), daemon=True).start()

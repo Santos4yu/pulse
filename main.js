@@ -46,7 +46,7 @@ function startHelper() {
   const { exe, args } = helperCommand();
   helper = spawn(exe, args, {
     windowsHide: true,
-    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PULSE_PORT: String(PORT) },
+    env: { ...process.env, PYTHONIOENCODING: 'utf-8', PULSE_PORT: String(PORT), PULSE_WORDS: path.join(app.getPath('userData'), 'words') },
   });
   helper.stdout.on('data', (d) => process.stdout.write(d));
   helper.stderr.on('data', (d) => process.stdout.write(d));

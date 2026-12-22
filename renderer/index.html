@@ -233,7 +233,10 @@
     <div class="muted small hint">The cover of the song that is playing, flowing behind Pulse. Still keeps it from moving.</div>
     <div class="menu-sub">Lyrics</div>
     <button class="menu-btn ls-open" id="opt-lstyle">Lyric style <b id="opt-lstyle-name">Poster</b><span class="muted small">Change ›</span></button>
-    <label class="row"><input type="checkbox" id="opt-autosync" /> Guess the timing by listening (experimental, lrclib lyrics only)</label>
+    <label class="row"><input type="checkbox" id="opt-exact" /> Exact word timing</label>
+    <div class="muted small hint" id="opt-exact-note"></div>
+    <button class="ol-link hidden" id="opt-exact-do"></button>
+    <label class="row hidden"><input type="checkbox" id="opt-autosync" /> Guess the timing by listening (experimental, lrclib lyrics only)</label>
     <div class="timing-row"><span>Speaker delay</span><button class="ol-step" data-delay="-0.05" title="Lyrics earlier">−</button><b id="opt-delay" title="Double-click: automatic">Auto</b><button class="ol-step" data-delay="0.05" title="Lyrics later">+</button></div>
     <button class="menu-btn ol-open" id="opt-other">Other lyrics for this song…</button>
     <div class="muted small hint">Lyrics off on one song? Open Other lyrics and click a line the moment it’s sung, or press <kbd>T</kbd> as a line starts. Early on every song? Turn the speaker delay up a little.</div>
