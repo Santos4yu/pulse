@@ -381,6 +381,7 @@ function picture(src, cls = 'ph') {
 }
 // Continue Playing: a tilted stack of cards. Rows are reused and slide to their
 // new places (no flashing rebuild) when the order changes or you pick a song.
+const calmMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function renderHistory() {
   const list = $('history-list');
   const old = new Map([...list.children].map((li) => [li.dataset.key, li]));
@@ -417,16 +418,23 @@ function renderHistory() {
   });
   for (const li of old.values()) li.remove();
   rows.forEach((li, i) => { if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null); });
-  // slide every row from where it was to where it is now
+  // new rows rise in one after another; the others slide from where they were
+  let fresh = 0;
   rows.forEach((li) => {
     const was = before.get(li.dataset.key);
     const now = li.getBoundingClientRect().top;
-    if (was == null) li.animate([{ opacity: 0, translate: '-24px 0' }, { opacity: 1, translate: '0 0' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    if (was == null) li.animate([{ opacity: 0, translate: calmMotion.matches ? '0 0' : '0 8px' }, { opacity: 1, translate: '0 0' }],
+      { duration: 260, delay: Math.min(fresh++, 9) * 22, fill: 'backwards', easing: 'cubic-bezier(.23,1,.32,1)' });
     else if (Math.abs(was - now) > 1) li.animate([{ translate: `0 ${was - now}px` }, { translate: '0 0' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' });
   });
   $('history-empty').classList.toggle('hidden', src.length > 0);
   const nextMode = src !== history;
   $('history').classList.toggle('mode-next', nextMode);
+  document.querySelectorAll('#h-tabs button').forEach((b) => {
+    b.classList.toggle('on', (b.dataset.h === 'next') === nextMode);
+    b.setAttribute('aria-pressed', String((b.dataset.h === 'next') === nextMode));
+    if (b.dataset.h === 'next') b.hidden = !nextMode && !hasNext();   // no queue (another app is playing): only Recent
+  });
   $('h-sub').textContent = nextMode ? `Up next after “${shownTrack ? shownTrack.title : 'this song'}”`
     : history.length ? `Recently played · ${history.length}` : 'Recently played';
   // the playing song's cover sits next to the heading (the clock icon otherwise)
@@ -2125,6 +2133,7 @@ function setLook(look) {
   npcOn = ['stage', 'float', 'pocket'].includes(look);
   localStorage.setItem('pulse.look', look);
   requestAnimationFrame(flowKick);   // the covers make room for the panel
+  renderHistory();                   // Clear can list what plays next, the others list what you played
   alignSoon();
 }
 function currentLayout(name) {
@@ -2236,12 +2245,15 @@ function showFull() {
 addEventListener('resize', showFull);
 showFull();
 
-// Continue Playing ⌄: what you played, or what plays next (songs like this one)
+// Up next / Recent (Clear layout): what plays next, or what you played
 var histMode = 'auto';   // var: the list is drawn before this line runs
+function hasNext() {
+  let q = []; try { q = queueItems; } catch {}      // drawn before the queue exists
+  return q.length > 1;
+}
 function histModeNow() {
-  if (histMode !== 'auto') return histMode || 'recent';
-  let q = []; try { q = queueItems; } catch {}
-  return body.classList.contains('theme-clear') && q.length > 1 ? 'next' : 'recent';
+  if (!body.classList.contains('theme-clear') || !hasNext()) return 'recent';
+  return histMode === 'recent' ? 'recent' : 'next';
 }
 function histRows() {
   if (histModeNow() !== 'next') return history;
@@ -2257,13 +2269,12 @@ function histRows() {
   }
   return rows;
 }
-$('h-txt').addEventListener('click', () => {
-  if (!body.classList.contains('theme-clear')) return;
-  const now = histModeNow();
-  if (now === 'recent' && queueItems.length < 2) { toast('Up next shows here while YouTube Music plays'); return; }
-  histMode = now === 'recent' ? 'next' : 'recent';
+document.querySelectorAll('#h-tabs button').forEach((b) => b.addEventListener('click', () => {
+  if (b.classList.contains('on')) return;
+  histMode = b.dataset.h;
+  $('history-list').scrollTop = 0;
   renderHistory();
-});
+}));
 
 // sleep timer: pause after a while, or when this song ends
 const sleep = { at: 0, song: '', t: 0 };

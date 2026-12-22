@@ -1887,7 +1887,6 @@ body.sc #ol-menu { bottom: 130px; }
 .clear-only { display: none !important; }
 body.theme-clear.sc #c-l1, body.theme-clear.sc #c-r1 { display: flex !important; align-items: center; }
 body.theme-clear.sc #more-btn, body.theme-clear.sc #eq-btn, body.theme-clear.sc #moon-btn { display: grid !important; }
-body.theme-clear.sc .h-chev { display: inline-block !important; }
 
 body.theme-clear.sc { --bar-w: clamp(470px, 42vw, 640px); --cb: max(30px, 14vh, calc(50vh - 450px)); }
 body.theme-clear.sc #hero { display: none; }
@@ -1953,30 +1952,56 @@ body.theme-clear.sc #vol:hover #vol-range, body.theme-clear.sc #vol:focus-within
 .ol-pill:active { transform: scale(.95); }
 .ol-pill svg { width: 11px; height: 11px; flex: none; }
 
-/* the list: tall, turned away in 3D, no panel */
+/* the list: flat and plain. Two words to switch between, covers, names; no
+   panel, no boxes, only a soft shade behind it so it reads on any picture */
 body.theme-clear #history, body.theme-clear.sc #history {
-  left: max(20px, calc(var(--hr) - 270px)); top: max(90px, calc(var(--rowy, 50vh) - 230px)); bottom: auto; width: 236px;
-  max-height: calc(100vh - max(90px, calc(var(--rowy, 50vh) - 230px)) - var(--cb, 14vh) - 24px);
-  transform: perspective(1100px) rotateY(22deg); transform-origin: 0% 50%;
-  padding: 0; border-radius: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
-body.theme-clear #history .h-head { margin: 0 4px 10px 2px; text-shadow: 0 1px 10px rgba(0,0,0,.7); }
-body.theme-clear #h-cover { width: 34px; height: 34px; border-radius: 7px; }
-body.theme-clear #history .h-title { font-size: 13px; display: flex; align-items: center; gap: 5px; }
-body.theme-clear #history .h-sub { font-size: 10.5px; color: rgba(255,255,255,.7); }
-body.theme-clear .h-btn { width: 24px; height: 24px; background: rgba(255,255,255,.1); box-shadow: inset 0 0 0 1px rgba(255,255,255,.3); }
-body.theme-clear .h-chev { width: 11px; height: 11px; rotate: 180deg; opacity: .8; transition: rotate .35s var(--spring, ease); }
-body.theme-clear #history.mode-next .h-chev { rotate: 0deg; }
-body.theme-clear.sc .h-txt { cursor: pointer; }
-body.theme-clear #history-list { border-right: 0; padding: 2px 6px 30px 0; margin-right: 0; }
-body.theme-clear #history-list li { padding: 4px 6px; opacity: .78; text-shadow: 0 1px 8px rgba(0,0,0,.7); }
-body.theme-clear #history-list .cv { width: 28px; height: 28px; border-radius: 5px; }
-body.theme-clear #history-list .t { font-size: 11.5px; }
-body.theme-clear #history-list .a { font-size: 10px; }
-body.theme-clear #history-list li.current { padding: 8px 9px; margin: 2px 0 10px; text-shadow: none;
-  background: linear-gradient(160deg, rgba(var(--c), .46), rgba(var(--c), .2) 60%), rgba(255,255,255,.1);
-  box-shadow: 0 10px 26px rgba(0,0,0,.35), 0 0 0 1px rgba(var(--c), .9), 0 0 18px rgba(var(--c), .3); }
-body.theme-clear #history-list li.current .cv { width: 34px; height: 34px; }
-body.theme-clear #history-list li.current .t { font-size: 12px; }
+  --top: max(90px, calc(var(--rowy, 50vh) - 236px));
+  left: max(24px, calc(var(--hr) - 282px)); top: var(--top); bottom: auto; width: 256px;
+  max-height: min(496px, calc(100vh - var(--top) - var(--cb, 14vh) - 24px));
+  transform: none; padding: 0; border-radius: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; }
+/* full-screen lyrics: no covers to sit beside, so it keeps to the window's edge, clear of the words */
+body.scene.theme-clear #history, body.scene.theme-clear.sc #history { left: max(24px, 2.6vw); }
+body.theme-clear #history::before { content: ""; position: absolute; z-index: -1; inset: -70px -80px -50px -110px; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(0,0,0,.36), rgba(0,0,0,.2) 55%, transparent); }
+body.theme-clear #history .h-head { display: none; }
+body.theme-clear #h-tabs { display: flex !important; flex: none; gap: 18px; margin: 0 0 10px 8px; }
+#h-tabs button { padding: 4px 0; border: 0; background: none; color: rgba(255,255,255,.5); font-family: inherit; font-size: 13px; line-height: 18px; font-weight: 600;
+  cursor: pointer; transition: color .15s ease; }
+#h-tabs button.on { color: #fff; }
+#h-tabs button[hidden] { display: none; }
+/* the ends melt away only where there is more to scroll to */
+@property --fade-a { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-b { syntax: "<length>"; inherits: false; initial-value: 40px; }
+@keyframes listFadeA { to { --fade-a: 32px; } }
+@keyframes listFadeB { to { --fade-b: 0px; } }
+body.theme-clear #history-list { margin: 0; padding: 0 0 24px; border: 0;
+  mask-image: linear-gradient(transparent, #000 var(--fade-a), #000 calc(100% - var(--fade-b)), transparent);
+  animation: listFadeA linear both, listFadeB linear both; animation-timeline: scroll(self), scroll(self);
+  animation-range: 0 40px, calc(100% - 40px) 100%; }
+body.theme-clear #history-list li, body.theme-clear #history-list li.current { position: relative; gap: 12px; padding: 6px 8px; margin: 0; border-radius: 10px; opacity: 1;
+  text-shadow: 0 1px 2px rgba(0,0,0,.35); background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
+  transition: background .15s ease; }
+body.theme-clear #history-list li.current::before { display: none; }
+body.theme-clear #history-list .cv, body.theme-clear #history-list li.current .cv { width: 40px; height: 40px; border-radius: 6px; box-shadow: none; }
+body.theme-clear #history-list .t, body.theme-clear #history-list li.current .t { font-size: 13.5px; line-height: 18px; font-weight: 600; letter-spacing: 0; color: rgba(255,255,255,.95); text-shadow: inherit; }
+body.theme-clear #history-list .a, body.theme-clear #history-list li.current .a { font-size: 12px; line-height: 16px; margin-top: 0; color: rgba(255,255,255,.6); }
+body.theme-clear #history-list li:not(.current):hover, body.theme-clear #history-list li.picked { transform: none; }
+body.theme-clear #history-list li.picked { background: rgba(255,255,255,.14); }
+/* pointing at a song: its cover offers to play it */
+body.theme-clear #history-list .cv::after { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .15s ease;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5.2v13.6a.9.9 0 0 0 1.4.75l10.2-6.8a.9.9 0 0 0 0-1.5L9.4 4.45A.9.9 0 0 0 8 5.2Z' fill='%23fff'/%3E%3C/svg%3E") center / 18px no-repeat, rgba(0,0,0,.5); }
+@media (hover: hover) and (pointer: fine) {
+  #h-tabs button:hover { color: rgba(255,255,255,.85); }
+  #h-tabs button.on:hover { color: #fff; }
+  body.theme-clear #history-list li:not(.current):hover { background: rgba(255,255,255,.08); }
+  body.theme-clear #history-list li:not(.current):hover .cv::after { opacity: 1; }
+}
+/* the song that is playing: its cover carries the moving bars */
+body.theme-clear #history-list li.current { cursor: default; }
+body.theme-clear #history-list li.current .eq { position: absolute; left: 8px; top: 6px; width: 40px; height: 40px; padding: 13px 0; box-sizing: border-box;
+  justify-content: center; border-radius: 6px; background: rgba(0,0,0,.5); }
+body.theme-clear #history-list li.current .eq i { background: #fff; }
 
 /* lyrics: the cover tilted on the left, one white line beside it on a streak of light */
 body.theme-clear .lc-t, body.theme-clear .lc-a { display: none; }

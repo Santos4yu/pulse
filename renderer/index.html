@@ -75,10 +75,11 @@
 
   <!-- left: continue playing -->
   <aside id="history">
+    <div id="h-tabs" class="clear-only"><button data-h="next">Up next</button><button data-h="recent">Recent</button></div>
     <div class="h-head">
       <svg class="ic"><use href="#i-history"/></svg>
       <img id="h-cover" alt="" hidden />
-      <div class="h-txt" id="h-txt"><div class="h-title">Continue Playing<svg class="h-chev clear-only"><use href="#i-chev"/></svg></div><div class="h-sub" id="h-sub">Recently played</div></div>
+      <div class="h-txt" id="h-txt"><div class="h-title">Continue Playing</div><div class="h-sub" id="h-sub">Recently played</div></div>
       <button id="h-refresh" class="h-btn" title="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </div>
     <ul id="history-list"></ul>
